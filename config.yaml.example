@@ -5,11 +5,14 @@ edcb:
   port: 5510  # EpgTimerSrv HTTPサーバポート
 
 recording:
-  bat_file: 'C:\path\to\FinPT1.bat'
-  file_name_macro: '$SDYYYY$$SDMM$$SDDD$$STHH$$STMM$_$ZtoH(Title2)$_$ZtoH(ServiceName)$.ts'
+  # EDCBで作成した録画設定プリセットのID（0はデフォルト）
+  preset_id: 0
 
-filter:
-  morning_cutoff_hour: 11  # 6:00〜この時刻の間に放送開始するアニメを除外（深夜0〜5時台は除外しない）
+services:
+  # terrestrial: 地デジ、bs: BS、cs: CS1/CS2/CS3
+  networks:
+    - terrestrial
+    - bs
 
 # Annictタイトルに対してキーワードを手動指定するオーバーライド
 keyword_overrides: {}
@@ -20,11 +23,11 @@ exclude_titles: []
   # - "ワンピース"
 
 # 対象外サービス（service_name の部分一致）
-exclude_service_names:
-  - "ＷＯＷＯＷ"
-  - "Ｊ　ＳＰＯＲＴＳ"
-  - "ディズニー"
-  - "釣りビジョン"
-  - "グリーンチャンネル"
-  - "日本映画専門"
-  - "放送大学"
+exclude_service_names: []
+  # - "ＷＯＷＯＷ"
+  # - "Ｊ　ＳＰＯＲＴＳ"
+  # - "ディズニー"
+  # - "釣りビジョン"
+  # - "グリーンチャンネル"
+  # - "日本映画専門"
+  # - "放送大学"

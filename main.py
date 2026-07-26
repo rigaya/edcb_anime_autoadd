@@ -23,8 +23,6 @@ import yaml
 from annict import AnnictClient
 from edcb import EDCBClient
 from kw_extract import extract_keyword
-from matcher import match_to_syobocal
-from syobocal import SyobocalClient
 
 # ------------------------------------------------------------------ #
 # クール定義
@@ -108,66 +106,73 @@ def main() -> None:
 
     # --- クライアント初期化 ---
     annict = AnnictClient(config["annict_token"])
-    syobocal = SyobocalClient()
     edcb = EDCBClient(config["edcb"]["host"], config["edcb"]["port"])
 
-    morning_cutoff: int = config.get("filter", {}).get("morning_cutoff_hour", 11)
     keyword_overrides: dict[str, str] = config.get("keyword_overrides") or {}
     exclude_titles: list[str] = config.get("exclude_titles") or []
     exclude_service_names: list[str] = config.get("exclude_service_names") or []
-    bat_file: str = config["recording"]["bat_file"]
-    file_name_macro: str = config["recording"]["file_name_macro"]
+    network_types = set(
+        config.get("services", {}).get("networks", ["terrestrial", "bs"])
+    )
+    recording_preset_id = int(config.get("recording", {}).get("preset_id", 0))
 
     # ---------------------------------------------------------------- #
     # 1. Annict からアニメ一覧取得
     # ---------------------------------------------------------------- #
-    print("\n[1/5] Annictからアニメ一覧を取得中...")
+    print("\n[1/4] Annictからアニメ一覧を取得中...")
     works = annict.get_tv_works(year, season)
     print(f"      {len(works)}件取得")
 
     # ---------------------------------------------------------------- #
-    # 2. syobocal からシーズンタイトル一覧取得
+    # 2. EDCB サービス一覧取得
     # ---------------------------------------------------------------- #
-    print("[2/5] しょぼいカレンダーからシーズンタイトルを取得中...")
-    syobo_titles = syobocal.get_titles_for_season(year, season)
-    print(f"      {len(syobo_titles)}タイトル取得")
-
-    # ---------------------------------------------------------------- #
-    # 3. EDCB サービス一覧取得
-    # ---------------------------------------------------------------- #
-    print("[3/5] EDCBサービス一覧を取得中...")
-    all_services = edcb.get_services()
+    print("[2/4] EDCBサービス一覧を取得中...")
+    all_services = edcb.get_services(network_types)
     if exclude_service_names:
         all_services = [
             s for s in all_services
             if not any(pat in s["service_name"] for pat in exclude_service_names)
         ]
-    terrestrial = [s for s in all_services if s["onid"] >= 32000]
-    bs = [s for s in all_services if s["onid"] == 4]
-    print(f"      地デジ: {len(terrestrial)}サービス / BS: {len(bs)}サービス (計{len(all_services)})")
+    if not all_services:
+        print(
+            "\n[ERROR] 対象サービスが0件です。EDCBのサービス一覧と除外設定を確認してください。",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    network_labels = {"terrestrial": "地デジ", "bs": "BS", "cs": "CS"}
+    counts = [
+        f"{network_labels[kind]}: "
+        f"{sum(s['network_type'] == kind for s in all_services)}サービス"
+        for kind in ("terrestrial", "bs", "cs")
+        if kind in network_types
+    ]
+    print(f"      {' / '.join(counts)} (計{len(all_services)})")
+
+    recording_preset = edcb.get_recording_preset(recording_preset_id)
+    print(
+        f"      録画プリセット: {recording_preset['name']} "
+        f"(ID: {recording_preset['id']})"
+    )
 
     # ---------------------------------------------------------------- #
-    # 4. 既存キーワード一覧取得（重複チェック用）
+    # 3. 既存キーワード一覧取得（重複チェック用）
     # ---------------------------------------------------------------- #
-    print("[4/5] 既存キーワード一覧を取得中...")
+    print("[3/4] 既存キーワード一覧を取得中...")
     existing_adds = edcb.get_existing_auto_adds()
     print(f"      既存: {len(existing_adds)}件")
     all_service_keys = {s["key"] for s in all_services}
 
     # ---------------------------------------------------------------- #
-    # 5. 各アニメを処理
+    # 4. 各アニメを処理
     # ---------------------------------------------------------------- #
-    syobo_available = len(syobo_titles) > 0
-    if not syobo_available:
-        print("[5/5] しょぼいカレンダーに当クールのデータがないため、Annictタイトルを直接使用します。")
-        print("      ※ 朝帯フィルタは適用されません。")
-    else:
-        print("[5/5] Annict↔しょぼいカレンダーのマッチングを実行中...")
+    print("[4/4] Annictタイトルから登録キーワードを決定中...")
 
-    # 5a. まず全タイトルをマッチングして対象TIDを収集
-    matched: list[tuple[str, dict]] = []   # (annict_title, syobo_entry)
-    no_match_titles: list[str] = []        # syobocalにマッチしなかったAnnictタイトル
+    # (annict_title, keyword)
+    to_register: list[tuple[str, str]] = []
+    # (annict_title, keyword, existing_entry, missing_services)
+    to_update: list[tuple[str, str, dict, set[str]]] = []
     skip_exclude: list[str] = []
+    skip_duplicate: list[tuple[str, str]] = []
 
     for work in works:
         annict_title: str = work["title"]
@@ -176,64 +181,20 @@ def main() -> None:
             skip_exclude.append(annict_title)
             continue
 
-        if syobo_available:
-            syobo_entry, _score = match_to_syobocal(annict_title, syobo_titles)
-            if syobo_entry is None:
-                no_match_titles.append(annict_title)
-                continue
-            matched.append((annict_title, syobo_entry))
-        else:
-            # syobocalデータなし: ダミーエントリでAnnictタイトルをそのまま使う
-            matched.append((annict_title, {"Title": annict_title, "TID": ""}))
-
-    # 5b. マッチしたTIDの放映スケジュールをまとめて取得（朝帯フィルタ用）
-    matched_tids = [str(e.get("TID", "")) for _, e in matched if e.get("TID")]
-    if syobo_available:
-        print(f"      マッチ: {len(matched)}件 / 未マッチ: {len(no_match_titles)}件")
-        print("      放映スケジュールを取得中...")
-    programs = syobocal.get_programs_for_tids(matched_tids) if matched_tids else []
-    earliest_by_tid = syobocal.earliest_program_by_tid(programs)
-
-    # 5c. 朝帯フィルタ・重複チェック・キーワード決定
-    # (annict_title, syobo_title, keyword, via_syobocal)
-    to_register: list[tuple[str, str, str, bool]] = []
-    # (annict_title, keyword, entry_id, missing_services)
-    to_update: list[tuple[str, str, int, set[str]]] = []
-    skip_morning: list[str] = []
-    skip_duplicate: list[tuple[str, str]] = []
-
-    def _process_entry(
-        annict_title: str, syobo_entry: dict, apply_morning: bool, via_syobocal: bool
-    ) -> None:
-        tid = str(syobo_entry.get("TID", ""))
-
-        if apply_morning and tid:
-            prog = earliest_by_tid.get(tid)
-            if prog:
-                st = syobocal.parse_sttime(prog.get("StTime", ""))
-                if st is not None and 6 <= st.hour < morning_cutoff:
-                    skip_morning.append(annict_title)
-                    return
-
-        syobo_title: str = syobo_entry.get("Title", annict_title)
-        keyword = keyword_overrides.get(annict_title) or extract_keyword(syobo_title)
+        keyword = keyword_overrides.get(annict_title) or extract_keyword(
+            annict_title
+        )
 
         if keyword in existing_adds:
             existing = existing_adds[keyword]
             missing = all_service_keys - existing["services"]
             if missing:
-                to_update.append((annict_title, keyword, existing["id"], missing))
+                to_update.append((annict_title, keyword, existing, missing))
             else:
                 skip_duplicate.append((annict_title, keyword))
-            return
+            continue
 
-        to_register.append((annict_title, syobo_title, keyword, via_syobocal))
-
-    for annict_title, syobo_entry in matched:
-        _process_entry(annict_title, syobo_entry, apply_morning=syobo_available, via_syobocal=syobo_available)
-
-    # syobocalデータがある場合: 未マッチは警告のみ（朝帯フィルタ不明のため自動登録しない）
-    # syobocalデータが0件の場合: 全Annictタイトルが matched に入っているため no_match_titles は空
+        to_register.append((annict_title, keyword))
 
     # ---------------------------------------------------------------- #
     # 結果表示
@@ -242,25 +203,17 @@ def main() -> None:
     print("\n" + "━" * 60)
 
     print(f"【登録予定】 {len(to_register)}件  [全{len(all_services)}サービス]")
-    for annict_title, syobo_title, keyword, via_syobocal in to_register:
-        suffix = "" if via_syobocal else "  [syobocal未登録]"
-        if annict_title != syobo_title:
-            # syobocalでタイトルが異なっていた場合
-            print(f"  {annict_title}  →  \"{keyword}\"  (syobocal: \"{syobo_title}\"){suffix}")
-        elif keyword != annict_title:
+    for annict_title, keyword in to_register:
+        if keyword != annict_title:
             # キーワード抽出で短縮されている場合
-            print(f"  {annict_title}  →  \"{keyword}\"{suffix}")
+            print(f"  {annict_title}  →  \"{keyword}\"")
         else:
             # 変換なし
-            print(f"  {annict_title}{suffix}")
-
-    if skip_morning:
-        print(f"\n【スキップ: 朝帯 (~{morning_cutoff}:00)】 {len(skip_morning)}件")
-        print(sep + sep.join(skip_morning))
+            print(f"  {annict_title}")
 
     if to_update:
         print(f"\n【サービス更新予定】 {len(to_update)}件  (既存キーワードに未対象サービスを追加)")
-        for annict_title, kw, _eid, missing in to_update:
+        for annict_title, kw, _existing, missing in to_update:
             print(f'  {annict_title}  (既存: "{kw}", 追加: {len(missing)}サービス)')
 
     if skip_duplicate:
@@ -271,11 +224,6 @@ def main() -> None:
     if skip_exclude:
         print(f"\n【スキップ: 除外リスト】 {len(skip_exclude)}件")
         print(sep + sep.join(skip_exclude))
-
-    if no_match_titles:
-        print(f"\n【警告: syobocalマッチ失敗】 {len(no_match_titles)}件  ※朝帯フィルタ不明のため未登録")
-        print(sep + sep.join(no_match_titles))
-        print("  → config.yaml の keyword_overrides で手動キーワード指定、または exclude_titles に追加してください。")
 
     print("━" * 60)
 
@@ -290,7 +238,6 @@ def main() -> None:
         print(f"\n[ドライラン] 実際に登録するには --execute を付けて実行してください。")
         return
 
-    total = len(to_register) + len(to_update)
     print(f"\n{len(to_register)}件を新規登録 / {len(to_update)}件を更新します。続行しますか？ [y/N] ", end="", flush=True)
     if input().strip().lower() != "y":
         print("キャンセルしました。")
@@ -298,18 +245,18 @@ def main() -> None:
 
     ok = 0
     errors = 0
-    for annict_title, syobo_title, keyword, _via in to_register:
+    for annict_title, keyword in to_register:
         try:
-            edcb.add_keyword(keyword, all_services, bat_file, file_name_macro)
+            edcb.add_keyword(keyword, all_services, recording_preset)
             print(f'  [新規OK] "{keyword}"')
             ok += 1
         except Exception as exc:
             print(f'  [ERROR]  "{keyword}": {exc}')
             errors += 1
 
-    for annict_title, keyword, entry_id, _missing in to_update:
+    for annict_title, keyword, existing, _missing in to_update:
         try:
-            edcb.update_keyword_services(entry_id, keyword, all_services, bat_file, file_name_macro)
+            edcb.update_keyword_services(existing, all_services)
             print(f'  [更新OK] "{keyword}"')
             ok += 1
         except Exception as exc:

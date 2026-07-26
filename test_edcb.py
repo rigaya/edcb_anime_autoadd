@@ -1,0 +1,128 @@
+import unittest
+from unittest.mock import Mock, patch
+
+from edcb import EDCBClient, _build_auto_add_data, _parse_rec_setting, _parse_xml
+
+
+REC_SETTING_XML = """
+<root><recsetting>
+  <recEnabled>1</recEnabled><recMode>1</recMode><priority>4</priority>
+  <tuijyuuFlag>1</tuijyuuFlag><serviceMode>17</serviceMode><pittariFlag>0</pittariFlag>
+  <batFilePath>C:\\EDCB\\after.bat*タグ</batFilePath>
+  <recFolderList><recFolderInfo>
+    <recFolder>D:\\record</recFolder><writePlugIn>Write_Default.dll</writePlugIn>
+    <recNamePlugIn>RecName_Macro.dll?$Title$.ts</recNamePlugIn>
+  </recFolderInfo></recFolderList>
+  <suspendMode>0</suspendMode><rebootFlag>0</rebootFlag>
+  <useMargineFlag>1</useMargineFlag><startMargine>5</startMargine><endMargine>-3</endMargine>
+  <continueRecFlag>0</continueRecFlag><partialRecFlag>0</partialRecFlag><tunerID>0</tunerID>
+  <partialRecFolder />
+</recsetting></root>
+"""
+
+
+class EDCBClientTest(unittest.TestCase):
+    @patch("edcb.requests.get")
+    def test_指定したネットワーク種別のサービスだけ取得する(
+        self, get: Mock
+    ) -> None:
+        get.return_value.text = """
+        <entry><items>
+          <serviceinfo><ONID>30848</ONID><TSID>1</TSID><SID>1</SID><service_type>1</service_type><partialReceptionFlag>0</partialReceptionFlag><service_name>地デジ</service_name></serviceinfo>
+          <serviceinfo><ONID>4</ONID><TSID>2</TSID><SID>2</SID><service_type>1</service_type><partialReceptionFlag>0</partialReceptionFlag><service_name>BS</service_name></serviceinfo>
+          <serviceinfo><ONID>6</ONID><TSID>3</TSID><SID>3</SID><service_type>1</service_type><partialReceptionFlag>0</partialReceptionFlag><service_name>CS</service_name></serviceinfo>
+        </items></entry>
+        """
+
+        services = EDCBClient("localhost", 5510).get_services(
+            {"terrestrial", "cs"}
+        )
+
+        self.assertEqual(
+            [(item["service_name"], item["network_type"]) for item in services],
+            [("地デジ", "terrestrial"), ("CS", "cs")],
+        )
+
+        self.assertEqual(
+            EDCBClient("localhost", 5510).get_services(set()), []
+        )
+
+    def test_対象サービス0件ではPOSTデータを作らない(self) -> None:
+        setting = _parse_rec_setting(_parse_xml(REC_SETTING_XML))
+
+        with self.assertRaisesRegex(ValueError, "対象サービスが0件"):
+            _build_auto_add_data("作品名", set(), setting)
+
+    def test_録画プリセットをPOST項目へ展開する(self) -> None:
+        setting = _parse_rec_setting(_parse_xml(REC_SETTING_XML))
+
+        data = _build_auto_add_data(
+            "作品名", {"4-1-2"}, setting
+        )
+
+        self.assertIn(("priority", "4"), data)
+        self.assertIn(("tuijyuuFlag", "1"), data)
+        self.assertIn(("serviceMode_1", "1"), data)
+        self.assertNotIn(("pittariFlag", "0"), data)
+        self.assertIn(("batFilePath", "C:\\EDCB\\after.bat"), data)
+        self.assertIn(("batFileTag", "タグ"), data)
+        self.assertIn(("recNamePlugIn", "RecName_Macro.dll"), data)
+        self.assertIn(("recName", "$Title$.ts"), data)
+        self.assertIn(("startMargin", "5"), data)
+        self.assertIn(("endMargin", "-3"), data)
+
+    @patch("edcb.requests.get")
+    def test_EDCBから指定録画プリセットを取得する(self, get: Mock) -> None:
+        get.return_value.text = REC_SETTING_XML.replace(
+            "<root>", '<entry><items><recpresetinfo><id>3</id><name>アニメ</name>'
+        ).replace(
+            "</root>", "</recpresetinfo></items></entry>"
+        )
+
+        preset = EDCBClient("localhost", 5510).get_recording_preset(3)
+
+        self.assertEqual(preset["id"], 3)
+        self.assertEqual(preset["name"], "アニメ")
+        self.assertEqual(preset["rec_setting"]["priority"], 4)
+
+    @patch("edcb.requests.post")
+    @patch("edcb.requests.get")
+    def test_既存設定を保持してサービスだけ追加する(
+        self, get: Mock, post: Mock
+    ) -> None:
+        recsetting = REC_SETTING_XML.strip().removeprefix("<root>").removesuffix(
+            "</root>"
+        )
+        get.return_value.text = f"""
+        <entry><items><autoaddinfo>
+          <ID>7</ID><searchsetting>
+            <andKey>作品名</andKey><notKey>除外語</notKey><note>手動メモ</note>
+            <regExpFlag>0</regExpFlag><titleOnlyFlag>1</titleOnlyFlag><aimaiFlag>0</aimaiFlag>
+            <notContetFlag>0</notContetFlag><notDateFlag>0</notDateFlag><freeCAFlag>0</freeCAFlag>
+            <chkRecEnd>0</chkRecEnd><chkRecDay>6</chkRecDay><chkRecNoService>0</chkRecNoService>
+            <chkDurationMin>0</chkDurationMin><chkDurationMax>0</chkDurationMax>
+            <contentList><content_nibble>2047</content_nibble></contentList>
+            <serviceList><onid>4</onid><tsid>1</tsid><sid>1</sid></serviceList>
+          </searchsetting>{recsetting}
+        </autoaddinfo></items></entry>
+        """
+        post.return_value.text = "<entry><success>更新しました</success></entry>"
+        client = EDCBClient("localhost", 5510)
+        client._ctok = "token"
+        existing = client.get_existing_auto_adds()["作品名"]
+
+        client.update_keyword_services(
+            existing,
+            [{"key": "4-1-2"}],
+        )
+
+        data = post.call_args.kwargs["data"]
+        self.assertIn(("serviceList", "4-1-1"), data)
+        self.assertIn(("serviceList", "4-1-2"), data)
+        self.assertIn(("notKey", "除外語"), data)
+        self.assertIn(("note", "手動メモ"), data)
+        self.assertIn(("priority", "4"), data)
+
+
+if __name__ == "__main__":
+    unittest.main()

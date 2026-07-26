@@ -25,8 +25,12 @@ _VOLATILE_PATTERNS: list[str] = [
 ]
 
 _HAS_JAPANESE = re.compile(r"[ぁ-んァ-ン一-鿿]")
-_DECORATION = re.compile(r"[★☆♪♡◆◇▶▷■□【】『』「」〈〉《》]")
+_DECORATION_SYMBOL = re.compile(r"[★☆♪♡◆◇▶▷■□]")
+_DECORATIVE_BRACKET = re.compile(r"[【】『』「」〈〉《》]")
 _WHITESPACE = re.compile(r"[\s　]+")
+
+# 括弧が単語の境界にある場合、前後の文字が連結されないよう一時的に保護する
+_BRACKET_BOUNDARY = "\ue000"
 
 # 日本語タイトルの末尾に現れる「長い説明文サフィックス」の閾値（文字数）
 # この長さ以上の場合、最初のスペース以降を説明文とみなして除去する
@@ -46,7 +50,7 @@ def extract_keyword(title: str) -> str:
 
     処理順:
       1. NFKC正規化（Ⅱ→II、〜→~ など）
-      2. 装飾記号除去
+      2. 装飾記号除去と括弧位置の保護
       3. 揮発サフィックスを繰り返し適用（安定するまで）
       4. 日本語タイトル専用処理:
          a. 末尾の英語サブタイトル除去
@@ -55,8 +59,10 @@ def extract_keyword(title: str) -> str:
          d. 長い説明文サフィックス（最初のスペース以降が閾値以上）の除去
     """
     result = unicodedata.normalize("NFKC", title)
-    result = _DECORATION.sub("", result)
+    result = _DECORATION_SYMBOL.sub("", result)
+    result = _DECORATIVE_BRACKET.sub(_BRACKET_BOUNDARY, result)
     result = _WHITESPACE.sub(" ", result).strip()
+    result = result.strip(_BRACKET_BOUNDARY)
 
     # パターンを安定するまで繰り返し適用
     prev = None
@@ -67,9 +73,15 @@ def extract_keyword(title: str) -> str:
             if len(candidate) >= 3:
                 result = candidate
 
+    # 末尾の括弧サフィックスを除去した後、残った括弧類を単語境界として保護する
+    result = "".join(
+        _BRACKET_BOUNDARY if unicodedata.category(char) in {"Ps", "Pe"} else char
+        for char in result
+    ).strip(_BRACKET_BOUNDARY)
+
     # --- 日本語を含む場合の追加処理 ---
     if not _HAS_JAPANESE.search(result):
-        return result
+        return _finalize_keyword(result)
 
     # (a) 末尾の英語サブタイトルを除去
     #     例: "進撃の巨人 The Final Season" → "進撃の巨人"
@@ -99,4 +111,10 @@ def extract_keyword(title: str) -> str:
             if len(candidate) >= 3:
                 result = candidate
 
-    return result
+    return _finalize_keyword(result)
+
+
+def _finalize_keyword(keyword: str) -> str:
+    """括弧があった位置を単語の境界として空白に変換する。"""
+    keyword = keyword.replace(_BRACKET_BOUNDARY, " ")
+    return _WHITESPACE.sub(" ", keyword).strip()
