@@ -1,0 +1,104 @@
+import io
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import Mock, patch
+
+import main as app
+from main import ConfigError, validate_config
+
+
+def valid_config() -> dict:
+    return {
+        "annict_token": "token",
+        "edcb": {"host": "localhost", "port": 5510},
+        "recording": {"preset_id": 0},
+        "services": {"networks": ["terrestrial", "bs"]},
+        "keyword_overrides": {},
+        "exclude_titles": [],
+        "exclude_service_names": [],
+    }
+
+
+class ConfigValidationTest(unittest.TestCase):
+    def test_正しい設定を受理する(self) -> None:
+        config = valid_config()
+
+        self.assertIs(validate_config(config), config)
+
+    def test_プリセットとネットワークの未指定を受理する(self) -> None:
+        config = valid_config()
+        del config["recording"]
+        del config["services"]
+
+        self.assertIs(validate_config(config), config)
+
+    def test_ネットワーク種別はリストに限定する(self) -> None:
+        config = valid_config()
+        config["services"]["networks"] = "bs"
+
+        with self.assertRaisesRegex(ConfigError, "services.networks"):
+            validate_config(config)
+
+    def test_空の除外文字列を拒否する(self) -> None:
+        config = valid_config()
+        config["exclude_service_names"] = [""]
+
+        with self.assertRaisesRegex(ConfigError, "exclude_service_names"):
+            validate_config(config)
+
+    def test_サンプルのAnnictトークンを拒否する(self) -> None:
+        config = valid_config()
+        config["annict_token"] = "YOUR_ANNICT_TOKEN"
+
+        with self.assertRaisesRegex(ConfigError, "Annictトークン"):
+            validate_config(config)
+
+
+class MainSafetyTest(unittest.TestCase):
+    @patch("main.load_config")
+    @patch("main.AnnictClient")
+    @patch("main.EDCBClient")
+    def test_サービス詳細を表示し重複予約を更新しない(
+        self, edcb_class: Mock, annict_class: Mock, load_config: Mock
+    ) -> None:
+        load_config.return_value = valid_config()
+        annict_class.return_value.get_tv_works.return_value = [
+            {"title": "作品名"}
+        ]
+        edcb = edcb_class.return_value
+        edcb.get_services.return_value = [
+            {
+                "service_name": "地上波テレビ",
+                "network_type": "terrestrial",
+                "key": "30848-1-1",
+            },
+            {
+                "service_name": "ＷＯＷＯＷプライム",
+                "network_type": "bs",
+                "key": "4-2-2",
+            },
+        ]
+        load_config.return_value["exclude_service_names"] = ["ＷＯＷＯＷ"]
+        edcb.get_recording_preset.return_value = {
+            "id": 0,
+            "name": "デフォルト",
+            "rec_setting": {},
+        }
+        edcb.get_existing_auto_adds.return_value = {
+            "作品名": [{"id": 7}, {"id": 8}]
+        }
+
+        output = io.StringIO()
+        with patch("sys.argv", ["main.py", "--year", "2026", "--season", "summer"]):
+            with redirect_stdout(output):
+                app.main()
+
+        displayed = output.getvalue()
+        self.assertIn("[地デジ] 地上波テレビ (30848-1-1)", displayed)
+        self.assertIn("[BS] ＷＯＷＯＷプライム (4-2-2)", displayed)
+        self.assertIn("予約ID: 7, 8", displayed)
+        edcb.update_keyword_services.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

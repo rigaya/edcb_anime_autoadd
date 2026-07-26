@@ -345,18 +345,19 @@ class EDCBClient:
     # 既存キーワード一覧
     # ------------------------------------------------------------------ #
 
-    def get_existing_auto_adds(self) -> dict[str, dict]:
+    def get_existing_auto_adds(self) -> dict[str, list[dict]]:
         """
         既存のEPGキーワード自動予約を返す。
 
         Returns:
-            キーワードをキーとした既存自動予約情報。
+            キーワードをキーとした既存自動予約情報のリスト。
+            同一キーワードが複数ある場合もすべて保持する。
             録画設定と検索設定を保持し、サービス追加時に再利用する。
         """
         resp = requests.get(f"{self._base}/api/EnumAutoAdd", timeout=10)
         resp.raise_for_status()
         root = _parse_xml(resp.text)
-        result: dict[str, dict] = {}
+        result: dict[str, list[dict]] = {}
         for info in root.iter("autoaddinfo"):
             entry_id = int(info.findtext("ID") or "0")
             ss = info.find("searchsetting")
@@ -366,13 +367,15 @@ class EDCBClient:
             if not kw:
                 continue
             search_setting = _parse_search_setting(ss)
-            result[kw] = {
-                "id": entry_id,
-                "keyword": kw,
-                "services": search_setting["services"],
-                "search_setting": search_setting,
-                "rec_setting": _parse_rec_setting(info),
-            }
+            result.setdefault(kw, []).append(
+                {
+                    "id": entry_id,
+                    "keyword": kw,
+                    "services": search_setting["services"],
+                    "search_setting": search_setting,
+                    "rec_setting": _parse_rec_setting(info),
+                }
+            )
         return result
 
     def get_recording_preset(self, preset_id: int) -> dict:

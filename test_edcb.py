@@ -109,7 +109,7 @@ class EDCBClientTest(unittest.TestCase):
         post.return_value.text = "<entry><success>更新しました</success></entry>"
         client = EDCBClient("localhost", 5510)
         client._ctok = "token"
-        existing = client.get_existing_auto_adds()["作品名"]
+        existing = client.get_existing_auto_adds()["作品名"][0]
 
         client.update_keyword_services(
             existing,
@@ -122,6 +122,22 @@ class EDCBClientTest(unittest.TestCase):
         self.assertIn(("notKey", "除外語"), data)
         self.assertIn(("note", "手動メモ"), data)
         self.assertIn(("priority", "4"), data)
+
+    @patch("edcb.requests.get")
+    def test_同一キーワードの既存予約をすべて保持する(self, get: Mock) -> None:
+        recsetting = REC_SETTING_XML.strip().removeprefix("<root>").removesuffix(
+            "</root>"
+        )
+        get.return_value.text = f"""
+        <entry><items>
+          <autoaddinfo><ID>7</ID><searchsetting><andKey>作品名</andKey></searchsetting>{recsetting}</autoaddinfo>
+          <autoaddinfo><ID>8</ID><searchsetting><andKey>作品名</andKey></searchsetting>{recsetting}</autoaddinfo>
+        </items></entry>
+        """
+
+        entries = EDCBClient("localhost", 5510).get_existing_auto_adds()["作品名"]
+
+        self.assertEqual([entry["id"] for entry in entries], [7, 8])
 
 
 if __name__ == "__main__":
