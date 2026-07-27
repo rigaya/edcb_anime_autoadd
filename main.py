@@ -16,13 +16,19 @@ from __future__ import annotations
 
 import argparse
 import sys
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
+from typing import NoReturn
 
+import requests
 import yaml
 
 from annict import AnnictClient
 from edcb import EDCBClient
 from kw_extract import extract_keyword
+
+# 外部サービスとの通信、および応答の解析で発生しうる例外
+API_ERRORS = (requests.RequestException, ET.ParseError, RuntimeError)
 
 # ------------------------------------------------------------------ #
 # クール定義
@@ -146,6 +152,57 @@ def validate_config(value: object) -> dict:
     return config
 
 
+def _abort(message: str, exc: Exception) -> NoReturn:
+    """外部サービスとの通信に失敗した場合、原因を示して中断する。"""
+    print(f"\n[ERROR] {message}", file=sys.stderr)
+    print(f"        {type(exc).__name__}: {exc}", file=sys.stderr)
+    sys.exit(2)
+
+
+def _verify_keywords(
+    edcb: EDCBClient,
+    services: list[dict],
+    targets: list[tuple[str, dict, dict | None]],
+) -> None:
+    """
+    各キーワードが実際にEDCBのEPGへヒットするか照合して表示する。
+
+    Args:
+        targets: (キーワード, 録画設定, 検索設定) のリスト。
+                 検索設定がNoneの場合は新規登録時と同じ既定条件で照合する。
+    """
+    print(f"\n[検証] 登録キーワードをEPGと照合中... (計{len(targets)}件)")
+    no_hit: list[str] = []
+    failed = 0
+    for keyword, rec_setting, search_setting in targets:
+        try:
+            total, names = edcb.search_events(
+                keyword, services, rec_setting, search_setting
+            )
+        except API_ERRORS as exc:
+            print(f'  [ERROR]  "{keyword}": {type(exc).__name__}: {exc}')
+            failed += 1
+            continue
+        sample = f"  ({names[0]})" if names else ""
+        print(f'  {total:4d}件  "{keyword}"{sample}')
+        if total == 0:
+            no_hit.append(keyword)
+
+    print("━" * 60)
+    if no_hit:
+        print(f"【警告: EPGにヒットしないキーワード】 {len(no_hit)}件")
+        for keyword in no_hit:
+            print(f'  "{keyword}"')
+        print("  → キーワードが実際の番組名と一致していない可能性があります。")
+        print("  → keyword_overrides で調整してください。")
+        print(
+            "  → EDCBのEPGは通常8日程度先までしか保持しないため、"
+            "クール開始前は新番組が0件になります。"
+        )
+    elif not failed:
+        print("すべてのキーワードがEPGにヒットしました。")
+
+
 def _service_label(service: dict) -> str:
     name = service["service_name"] or "名称なし"
     return f"[{NETWORK_LABELS[service['network_type']]}] {name} ({service['key']})"
@@ -171,6 +228,16 @@ def main() -> None:
         help="実際にEDCBへ登録する（省略時はドライラン）",
     )
     parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="登録せず、各キーワードがEPGで何件ヒットするか照合する",
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="確認プロンプトを省略する（--execute と併用、無人実行向け）",
+    )
+    parser.add_argument(
         "--config",
         default="config.yaml",
         help="設定ファイルパス (デフォルト: config.yaml)",
@@ -181,6 +248,10 @@ def main() -> None:
         parser.error("--year と --season は同時に指定してください")
     if args.year is not None and args.year < 1900:
         parser.error("--year は1900以上で指定してください")
+    if args.yes and not args.execute:
+        parser.error("--yes は --execute と同時に指定してください")
+    if args.verify and args.execute:
+        parser.error("--verify と --execute は同時に指定できません")
 
     try:
         config = validate_config(load_config(args.config))
@@ -203,6 +274,7 @@ def main() -> None:
     # --- クライアント初期化 ---
     annict = AnnictClient(config["annict_token"])
     edcb = EDCBClient(config["edcb"]["host"], config["edcb"]["port"])
+    edcb_label = f"{config['edcb']['host']}:{config['edcb']['port']}"
 
     keyword_overrides: dict[str, str] = config.get("keyword_overrides") or {}
     exclude_titles: list[str] = config.get("exclude_titles") or []
@@ -216,14 +288,28 @@ def main() -> None:
     # 1. Annict からアニメ一覧取得
     # ---------------------------------------------------------------- #
     print("\n[1/4] Annictからアニメ一覧を取得中...")
-    works = annict.get_tv_works(year, season)
+    try:
+        works = annict.get_tv_works(year, season)
+    except API_ERRORS as exc:
+        _abort(
+            "Annictからアニメ一覧を取得できません。"
+            "annict_token とネットワーク接続を確認してください。",
+            exc,
+        )
     print(f"      {len(works)}件取得")
 
     # ---------------------------------------------------------------- #
     # 2. EDCB サービス一覧取得
     # ---------------------------------------------------------------- #
     print("[2/4] EDCBサービス一覧を取得中...")
-    candidate_services = edcb.get_services(network_types)
+    try:
+        candidate_services = edcb.get_services(network_types)
+    except API_ERRORS as exc:
+        _abort(
+            f"EDCB ({edcb_label}) へ接続できません。EpgTimerSrv.ini の "
+            "EnableHttpSrv / HttpPort / HttpAccessControlList を確認してください。",
+            exc,
+        )
     if exclude_service_names:
         excluded_services = [
             service
@@ -262,7 +348,13 @@ def main() -> None:
         for service in excluded_services:
             print(f"        - {_service_label(service)}")
 
-    recording_preset = edcb.get_recording_preset(recording_preset_id)
+    try:
+        recording_preset = edcb.get_recording_preset(recording_preset_id)
+    except API_ERRORS as exc:
+        _abort(
+            f"EDCB ({edcb_label}) から録画プリセットを取得できません。",
+            exc,
+        )
     print(
         f"      録画プリセット: {recording_preset['name']} "
         f"(ID: {recording_preset['id']})"
@@ -272,7 +364,13 @@ def main() -> None:
     # 3. 既存キーワード一覧取得（重複チェック用）
     # ---------------------------------------------------------------- #
     print("[3/4] 既存キーワード一覧を取得中...")
-    existing_adds = edcb.get_existing_auto_adds()
+    try:
+        existing_adds = edcb.get_existing_auto_adds()
+    except API_ERRORS as exc:
+        _abort(
+            f"EDCB ({edcb_label}) から既存キーワード一覧を取得できません。",
+            exc,
+        )
     existing_count = sum(len(entries) for entries in existing_adds.values())
     print(f"      既存: {existing_count}件 ({len(existing_adds)}キーワード)")
     all_service_keys = {s["key"] for s in all_services}
@@ -292,7 +390,13 @@ def main() -> None:
     skip_exclude: list[str] = []
     skip_duplicate: list[tuple[str, str]] = []
     skip_ambiguous: list[tuple[str, str, list[dict]]] = []
+    # (annict_title, keyword, 先にそのキーワードを確定したタイトル)
+    skip_collision: list[tuple[str, str, str]] = []
     invalid_keywords: list[str] = []
+    # キーワード -> 先にそのキーワードを確定したAnnictタイトル
+    keyword_owner: dict[str, str] = {}
+    # --verify 用: (キーワード, 録画設定, 検索設定)
+    verify_targets: list[tuple[str, dict, dict | None]] = []
 
     for work in works:
         annict_title: str = work["title"]
@@ -308,12 +412,25 @@ def main() -> None:
             invalid_keywords.append(annict_title)
             continue
 
+        # 同一クール内で別作品と同じキーワードになった場合は、先行作品の1件へまとめる。
+        # 同じandKeyの自動予約を増やしても録画対象は変わらず、
+        # 次回実行時に更新先を一意に決められなくなるため。
+        owner = keyword_owner.get(keyword)
+        if owner is not None:
+            skip_collision.append((annict_title, keyword, owner))
+            continue
+        keyword_owner[keyword] = annict_title
+
         if keyword in existing_adds:
             entries = existing_adds[keyword]
             if len(entries) > 1:
                 skip_ambiguous.append((annict_title, keyword, entries))
                 continue
             existing = entries[0]
+            # 既存予約は実際に登録されている条件でEPGを照合する
+            verify_targets.append(
+                (keyword, existing["rec_setting"], existing["search_setting"])
+            )
             missing = all_service_keys - existing["services"]
             if missing:
                 to_update.append((annict_title, keyword, existing, missing))
@@ -322,6 +439,7 @@ def main() -> None:
             continue
 
         to_register.append((annict_title, keyword))
+        verify_targets.append((keyword, recording_preset["rec_setting"], None))
 
     # ---------------------------------------------------------------- #
     # 結果表示
@@ -352,6 +470,13 @@ def main() -> None:
             print(f'  {annict_title}  (キーワード: "{kw}", 予約ID: {ids})')
         print("  → 更新先を一意に決められないため、自動更新しません。")
 
+    if skip_collision:
+        print(f"\n【警告: 別作品と同じキーワード】 {len(skip_collision)}件")
+        for annict_title, kw, owner in skip_collision:
+            print(f'  {annict_title}  →  "{kw}"  (先行: {owner})')
+        print("  → 重複登録を避けるため、先行作品の1件にまとめます。")
+        print("  → 分けたい場合は keyword_overrides でキーワードを指定してください。")
+
     if skip_duplicate:
         print(f"\n【スキップ: 重複（サービス変更なし）】 {len(skip_duplicate)}件")
         for annict_title, kw in skip_duplicate:
@@ -371,6 +496,10 @@ def main() -> None:
         print("\n[ERROR] 空のキーワードがあるため処理を中断します。", file=sys.stderr)
         sys.exit(2)
 
+    if args.verify:
+        _verify_keywords(edcb, all_services, verify_targets)
+        return
+
     # ---------------------------------------------------------------- #
     # 登録実行 or ドライラン終了
     # ---------------------------------------------------------------- #
@@ -382,10 +511,14 @@ def main() -> None:
         print(f"\n[ドライラン] 実際に登録するには --execute を付けて実行してください。")
         return
 
-    print(f"\n{len(to_register)}件を新規登録 / {len(to_update)}件を更新します。続行しますか？ [y/N] ", end="", flush=True)
-    if input().strip().lower() != "y":
-        print("キャンセルしました。")
-        return
+    summary = f"{len(to_register)}件を新規登録 / {len(to_update)}件を更新"
+    if args.yes:
+        print(f"\n{summary}します。（--yes 指定のため確認を省略）")
+    else:
+        print(f"\n{summary}します。続行しますか？ [y/N] ", end="", flush=True)
+        if input().strip().lower() != "y":
+            print("キャンセルしました。")
+            return
 
     ok = 0
     errors = 0

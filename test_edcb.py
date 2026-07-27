@@ -123,6 +123,31 @@ class EDCBClientTest(unittest.TestCase):
         self.assertIn(("note", "手動メモ"), data)
         self.assertIn(("priority", "4"), data)
 
+    @patch("edcb.requests.post")
+    def test_EPG照合は登録と同じ条件で問い合わせる(self, post: Mock) -> None:
+        setting = _parse_rec_setting(_parse_xml(REC_SETTING_XML))
+        post.return_value.text = """
+        <entry><total>12</total><index>0</index><count>2</count><items>
+          <eventinfo><ONID>4</ONID><event_name>薬屋のひとりごと 第25話</event_name></eventinfo>
+          <eventinfo><ONID>4</ONID><event_name>薬屋のひとりごと 第26話</event_name></eventinfo>
+        </items></entry>
+        """
+        client = EDCBClient("localhost", 5510)
+        client._ctok = "token"
+
+        total, names = client.search_events(
+            "薬屋のひとりごと", [{"key": "4-1-1"}], setting
+        )
+
+        self.assertEqual(total, 12)
+        self.assertEqual(names, ["薬屋のひとりごと 第25話", "薬屋のひとりごと 第26話"])
+        self.assertIn("/api/SearchEvent", post.call_args.args[0])
+        data = post.call_args.kwargs["data"]
+        self.assertIn(("andKey", "薬屋のひとりごと"), data)
+        self.assertIn(("serviceList", "4-1-1"), data)
+        self.assertIn(("contentList", "2047"), data)
+        self.assertIn(("ctok", "token"), data)
+
     @patch("edcb.requests.get")
     def test_同一キーワードの既存予約をすべて保持する(self, get: Mock) -> None:
         recsetting = REC_SETTING_XML.strip().removeprefix("<root>").removesuffix(

@@ -1,12 +1,16 @@
 """
 EDCB EpgTimerSrv HTTP APIクライアント。
 
+/api/ と /EMWUI/ はEDCB本体ではなくEDCB Material WebUIが提供する。
+/legacy/ はEDCB本体に含まれる。
+
 確認済み仕様:
   - HTTPサーバポート: 5510
   - サービス一覧: GET /api/EnumService  (XML)
   - 録画プリセット一覧: GET /api/EnumRecPreset (XML)
   - キーワード一覧: GET /api/EnumAutoAdd (XML)
   - キーワード追加: POST /api/SetAutoAdd?id=0 (form-encoded)
+  - EPG検索:      POST /api/SearchEvent (form-encoded, SetAutoAddと同じ検索条件)
   - キーワード削除: POST /legacy/autoaddepg.html (form-encoded, del=<ID>)
   - CSRFトークン:  GET /EMWUI/autoaddepginfo.html から取得
 """
@@ -398,6 +402,47 @@ class EDCBClient:
         raise RuntimeError(
             f"録画プリセットID {preset_id} が見つかりません（利用可能: {choices}）"
         )
+
+    # ------------------------------------------------------------------ #
+    # EPG照合
+    # ------------------------------------------------------------------ #
+
+    def search_events(
+        self,
+        keyword: str,
+        services: list[dict],
+        rec_setting: dict,
+        search_setting: dict | None = None,
+        sample_count: int = 3,
+    ) -> tuple[int, list[str]]:
+        """
+        登録するのと同じ検索条件でEPGを照合する。
+
+        Returns:
+            (ヒットした番組の総数, 番組名の例)
+        """
+        data = _build_auto_add_data(
+            keyword, {s["key"] for s in services}, rec_setting, search_setting
+        )
+        data.append(("ctok", self._get_ctok()))
+        resp = requests.post(
+            f"{self._base}/api/SearchEvent?count={sample_count}&basic=1",
+            data=data,
+            timeout=30,
+        )
+        resp.raise_for_status()
+        root = _parse_xml(resp.text)
+
+        err = root.findtext(".//err")
+        if err:
+            raise RuntimeError(f"EDCB SearchEvent エラー: {err}")
+
+        total = int(root.findtext("total") or "0")
+        names = [
+            info.findtext("event_name") or ""
+            for info in root.iter("eventinfo")
+        ]
+        return total, names
 
     def update_keyword_services(
         self,

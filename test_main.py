@@ -1,10 +1,29 @@
 import io
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import Mock, patch
+
+import requests
 
 import main as app
 from main import ConfigError, validate_config
+
+
+def stub_edcb(edcb: Mock) -> None:
+    """EDCBクライアントへ最小構成の応答を設定する。"""
+    edcb.get_services.return_value = [
+        {
+            "service_name": "地上波テレビ",
+            "network_type": "terrestrial",
+            "key": "30848-1-1",
+        }
+    ]
+    edcb.get_recording_preset.return_value = {
+        "id": 0,
+        "name": "デフォルト",
+        "rec_setting": {},
+    }
+    edcb.get_existing_auto_adds.return_value = {}
 
 
 def valid_config() -> dict:
@@ -98,6 +117,156 @@ class MainSafetyTest(unittest.TestCase):
         self.assertIn("[BS] ＷＯＷＯＷプライム (4-2-2)", displayed)
         self.assertIn("予約ID: 7, 8", displayed)
         edcb.update_keyword_services.assert_not_called()
+
+
+class KeywordCollisionTest(unittest.TestCase):
+    @patch("main.load_config")
+    @patch("main.AnnictClient")
+    @patch("main.EDCBClient")
+    def test_同じキーワードになる作品は先行1件へまとめる(
+        self, edcb_class: Mock, annict_class: Mock, load_config: Mock
+    ) -> None:
+        load_config.return_value = valid_config()
+        # どちらも "薬屋のひとりごと" に短縮される
+        annict_class.return_value.get_tv_works.return_value = [
+            {"title": "薬屋のひとりごと 第2期"},
+            {"title": "薬屋のひとりごと 2"},
+        ]
+        stub_edcb(edcb_class.return_value)
+
+        output = io.StringIO()
+        with patch("sys.argv", ["main.py", "--year", "2026", "--season", "summer"]):
+            with redirect_stdout(output):
+                app.main()
+
+        displayed = output.getvalue()
+        self.assertIn("【登録予定】 1件", displayed)
+        self.assertIn("別作品と同じキーワード】 1件", displayed)
+        self.assertIn("(先行: 薬屋のひとりごと 第2期)", displayed)
+
+
+class UnattendedExecutionTest(unittest.TestCase):
+    @patch("builtins.input")
+    @patch("main.load_config")
+    @patch("main.AnnictClient")
+    @patch("main.EDCBClient")
+    def test_yesを付けると確認を省略して登録する(
+        self,
+        edcb_class: Mock,
+        annict_class: Mock,
+        load_config: Mock,
+        prompt: Mock,
+    ) -> None:
+        load_config.return_value = valid_config()
+        annict_class.return_value.get_tv_works.return_value = [{"title": "作品名"}]
+        edcb = edcb_class.return_value
+        stub_edcb(edcb)
+
+        argv = [
+            "main.py", "--year", "2026", "--season", "summer", "--execute", "--yes",
+        ]
+        with patch("sys.argv", argv):
+            with redirect_stdout(io.StringIO()):
+                app.main()
+
+        prompt.assert_not_called()
+        edcb.add_keyword.assert_called_once()
+        self.assertEqual(edcb.add_keyword.call_args.args[0], "作品名")
+
+    def test_execute無しのyesを拒否する(self) -> None:
+        with patch("sys.argv", ["main.py", "--yes"]):
+            with redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit):
+                    app.main()
+
+        self.assertIn("--yes", err.getvalue())
+
+
+class VerifyTest(unittest.TestCase):
+    @patch("main.load_config")
+    @patch("main.AnnictClient")
+    @patch("main.EDCBClient")
+    def test_verifyは登録せずEPGのヒット数を表示する(
+        self, edcb_class: Mock, annict_class: Mock, load_config: Mock
+    ) -> None:
+        load_config.return_value = valid_config()
+        annict_class.return_value.get_tv_works.return_value = [
+            {"title": "薬屋のひとりごと 2"},
+            {"title": "デート・ア・ライブ V"},
+        ]
+        edcb = edcb_class.return_value
+        stub_edcb(edcb)
+        edcb.search_events.side_effect = [
+            (12, ["薬屋のひとりごと 第25話"]),
+            (0, []),
+        ]
+
+        output = io.StringIO()
+        argv = ["main.py", "--year", "2026", "--season", "summer", "--verify"]
+        with patch("sys.argv", argv):
+            with redirect_stdout(output):
+                app.main()
+
+        displayed = output.getvalue()
+        self.assertIn('12件  "薬屋のひとりごと"  (薬屋のひとりごと 第25話)', displayed)
+        self.assertIn("EPGにヒットしないキーワード】 1件", displayed)
+        self.assertIn('"デート・ア・ライブ"', displayed)
+        edcb.add_keyword.assert_not_called()
+        edcb.update_keyword_services.assert_not_called()
+
+    def test_verifyとexecuteの併用を拒否する(self) -> None:
+        with patch("sys.argv", ["main.py", "--verify", "--execute"]):
+            with redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit):
+                    app.main()
+
+        self.assertIn("--verify", err.getvalue())
+
+
+class ApiErrorTest(unittest.TestCase):
+    def _run_and_capture_stderr(self) -> str:
+        err = io.StringIO()
+        with patch("sys.argv", ["main.py", "--year", "2026", "--season", "summer"]):
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                with self.assertRaises(SystemExit) as raised:
+                    app.main()
+
+        self.assertEqual(raised.exception.code, 2)
+        return err.getvalue()
+
+    @patch("main.load_config")
+    @patch("main.AnnictClient")
+    @patch("main.EDCBClient")
+    def test_EDCBへ接続できない場合は確認先を示して中断する(
+        self, edcb_class: Mock, annict_class: Mock, load_config: Mock
+    ) -> None:
+        load_config.return_value = valid_config()
+        annict_class.return_value.get_tv_works.return_value = [{"title": "作品名"}]
+        edcb_class.return_value.get_services.side_effect = requests.ConnectionError(
+            "connection refused"
+        )
+
+        message = self._run_and_capture_stderr()
+
+        self.assertIn("localhost:5510", message)
+        self.assertIn("HttpAccessControlList", message)
+        self.assertIn("ConnectionError", message)
+
+    @patch("main.load_config")
+    @patch("main.AnnictClient")
+    @patch("main.EDCBClient")
+    def test_Annict取得失敗時はトークン確認を促す(
+        self, edcb_class: Mock, annict_class: Mock, load_config: Mock
+    ) -> None:
+        load_config.return_value = valid_config()
+        annict_class.return_value.get_tv_works.side_effect = requests.HTTPError(
+            "401 Unauthorized"
+        )
+
+        message = self._run_and_capture_stderr()
+
+        self.assertIn("annict_token", message)
+        self.assertIn("HTTPError", message)
 
 
 if __name__ == "__main__":
