@@ -22,7 +22,7 @@ Annictから指定クールのTVアニメ一覧を取得し、EDCBへEPGキー�
 
 ## 必要な環境
 
-- Python 3.10以降
+- Python 3.11以降
 - [Annict](https://annict.com/)のアカウントと個人用アクセストークン
 - HTTPサーバー機能を有効にしたEDCB
 - **[EDCB Material WebUI](https://github.com/EMWUI/EDCB_Material_WebUI)（以下EMWUI）**
@@ -52,7 +52,7 @@ HttpAccessControlList=+127.0.0.1,+::1,+::ffff:127.0.0.1,+192.168.0.0/16
 ```
 
 - `EnableHttpSrv`は`1`以上でHTTPサーバー機能が有効になります。EDCBのルートフォルダーに`lua52.dll`が必要です。
-- `HttpPort`は待ち受けポートです。`config.yaml`の`edcb.port`と一致させてください。
+- `HttpPort`は待ち受けポートです。`config.toml`の`edcb.port`と一致させてください。
 - `HttpAccessControlList`はアクセス制御です。**既定値はローカルホストからのアクセスのみを許可します。** EDCBとは別のマシンでこのスクリプトを実行する場合、実行元のアドレスを追加しないとすべての要求が拒否されます。上の例は同一LAN（`192.168.0.0/16`）を許可する場合です。
 - 公開フォルダー（`HttpPublicFolder`、既定はEDCBルートフォルダーの`HttpPublic`）を用意しないと何も応答しません。
 
@@ -66,50 +66,42 @@ EDCBのHTTPサーバーをインターネットへ直接公開しないでくだ
 
 ## セットアップ
 
-ソースコードを取得したディレクトリで仮想環境を作り、依存パッケージをインストールします。
+配布物は`main.py`と`config.toml`の2ファイルです。外部パッケージのインストールは必要ありません。
 
 Linux、macOS、WSLの場合:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-cp config.yaml.example config.yaml
+cp config.toml.example config.toml
 ```
 
 Windows PowerShellの場合:
 
 ```powershell
-py -3 -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-Copy-Item config.yaml.example config.yaml
+Copy-Item config.toml.example config.toml
 ```
 
-`config.yaml`はGitの管理対象外です。Annictトークンをリポジトリへコミットしないでください。
+`config.toml`はGitの管理対象外です。Annictトークンをリポジトリへコミットしないでください。
 
 ## 設定
 
-基本設定は次のとおりです。詳細な例は[`config.yaml.example`](config.yaml.example)を参照してください。
+基本設定は次のとおりです。詳細な例は[`config.toml.example`](config.toml.example)を参照してください。
 
-```yaml
-annict_token: "YOUR_ANNICT_TOKEN"
+```toml
+annict_token = "YOUR_ANNICT_TOKEN"
+exclude_titles = []
+exclude_service_names = []
 
-edcb:
-  host: "192.168.0.1"
-  port: 5510
+[edcb]
+host = "192.168.0.1"
+port = 5510
 
-recording:
-  preset_id: 0
+[recording]
+preset_id = 0
 
-services:
-  networks:
-    - terrestrial
-    - bs
+[services]
+networks = ["terrestrial", "bs"]
 
-keyword_overrides: {}
-exclude_titles: []
-exclude_service_names: []
+[keyword_overrides]
 ```
 
 ### `recording.preset_id`
@@ -136,10 +128,8 @@ exclude_service_names: []
 
 対象外にする局名を部分一致で指定します。
 
-```yaml
-exclude_service_names:
-  - "ＷＯＷＯＷ"
-  - "放送大学"
+```toml
+exclude_service_names = ["ＷＯＷＯＷ", "放送大学"]
 ```
 
 空文字を指定するとすべての局へ一致してしまうため、設定エラーとして拒否します。ドライランでは対象局と除外局の両方を表示するので、意図した選択になっているか確認してください。
@@ -148,9 +138,9 @@ exclude_service_names:
 
 Annictのタイトルから自動抽出したキーワードを作品ごとに上書きします。キーにはAnnict上の完全なタイトルを指定します。
 
-```yaml
-keyword_overrides:
-  "進撃の巨人 The Final Season": "進撃の巨人"
+```toml
+[keyword_overrides]
+"進撃の巨人 The Final Season" = "進撃の巨人"
 ```
 
 タイトルの装飾、シリーズ番号、括弧書きなどは自動的に整理します。整理の方針は次のとおりです。
@@ -166,9 +156,8 @@ keyword_overrides:
 
 登録しない作品をAnnictタイトルの部分一致で指定します。
 
-```yaml
-exclude_titles:
-  - "ワンピース"
+```toml
+exclude_titles = ["ワンピース"]
 ```
 
 ## 使い方
@@ -207,7 +196,7 @@ python main.py --year 2026 --season summer --execute
 別の設定ファイルを使う場合は`--config`で指定できます。
 
 ```bash
-python main.py --config config.example-user.yaml
+python main.py --config config.example-user.toml
 ```
 
 ### キーワードがEPGにヒットするか確認
@@ -270,7 +259,7 @@ Annict作品から決定したキーワードと、EDCBの`andKey`が完全一�
 
 | 症状 | 確認すること |
 | --- | --- |
-| `EDCB (...) へ接続できません` / `ConnectionError` | EDCBが起動しているか。`EnableHttpSrv`が有効か。`edcb.host`と`edcb.port`が正しいか |
+| `EDCB (...) へ接続できません` / `URLError` | EDCBが起動しているか。`EnableHttpSrv`が有効か。`edcb.host`と`edcb.port`が正しいか |
 | EDCBと同じ端末では動くが別の端末から動かない | `HttpAccessControlList`に実行元のアドレスが含まれているか |
 | `HTTPError` で401や403が返る | EDCB側にダイジェスト認証を設定していないか。このスクリプトはHTTP認証に非対応です |
 | `EDCBのCSRFトークンを取得できませんでした` | ブラウザーで`/EMWUI/autoaddepginfo.html`を開けるか。EMWUIを配置したか（EDCB本体だけでは`/EMWUI/`は存在しません） |

@@ -3,8 +3,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import Mock, patch
 
-import requests
-
+from urllib.error import HTTPError, URLError
 import main as app
 from main import ConfigError, validate_config
 
@@ -242,7 +241,7 @@ class ApiErrorTest(unittest.TestCase):
     ) -> None:
         load_config.return_value = valid_config()
         annict_class.return_value.get_tv_works.return_value = [{"title": "作品名"}]
-        edcb_class.return_value.get_services.side_effect = requests.ConnectionError(
+        edcb_class.return_value.get_services.side_effect = URLError(
             "connection refused"
         )
 
@@ -250,7 +249,7 @@ class ApiErrorTest(unittest.TestCase):
 
         self.assertIn("localhost:5510", message)
         self.assertIn("HttpAccessControlList", message)
-        self.assertIn("ConnectionError", message)
+        self.assertIn("URLError", message)
 
     @patch("main.load_config")
     @patch("main.AnnictClient")
@@ -259,9 +258,7 @@ class ApiErrorTest(unittest.TestCase):
         self, edcb_class: Mock, annict_class: Mock, load_config: Mock
     ) -> None:
         load_config.return_value = valid_config()
-        annict_class.return_value.get_tv_works.side_effect = requests.HTTPError(
-            "401 Unauthorized"
-        )
+        annict_class.return_value.get_tv_works.side_effect = HTTPError("", 401, "401 Unauthorized", {}, None)
 
         message = self._run_and_capture_stderr()
 

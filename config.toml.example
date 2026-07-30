@@ -1,0 +1,17 @@
+annict_token = "YOUR_ANNICT_TOKEN"
+exclude_titles = []
+exclude_service_names = []
+
+[edcb]
+host = "192.168.0.1"
+port = 5510
+
+[recording]
+preset_id = 0
+
+[services]
+networks = ["terrestrial", "bs"]
+
+[keyword_overrides]
+# "進撃の巨人 The Final Season" = "進撃の巨人"
+

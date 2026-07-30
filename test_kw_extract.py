@@ -1,6 +1,6 @@
 import unittest
 
-from kw_extract import extract_keyword
+from main import extract_keyword
 
 
 class ExtractKeywordTest(unittest.TestCase):

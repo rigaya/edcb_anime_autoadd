@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from edcb import EDCBClient, _build_auto_add_data, _parse_rec_setting, _parse_xml
+from main import EDCBClient, _build_auto_add_data, _parse_rec_setting, _parse_xml
 
 
 REC_SETTING_XML = """
@@ -22,7 +22,7 @@ REC_SETTING_XML = """
 
 
 class EDCBClientTest(unittest.TestCase):
-    @patch("edcb.requests.get")
+    @patch("main._http_get")
     def test_指定したネットワーク種別のサービスだけ取得する(
         self, get: Mock
     ) -> None:
@@ -71,7 +71,7 @@ class EDCBClientTest(unittest.TestCase):
         self.assertIn(("startMargin", "5"), data)
         self.assertIn(("endMargin", "-3"), data)
 
-    @patch("edcb.requests.get")
+    @patch("main._http_get")
     def test_EDCBから指定録画プリセットを取得する(self, get: Mock) -> None:
         get.return_value.text = REC_SETTING_XML.replace(
             "<root>", '<entry><items><recpresetinfo><id>3</id><name>アニメ</name>'
@@ -85,8 +85,8 @@ class EDCBClientTest(unittest.TestCase):
         self.assertEqual(preset["name"], "アニメ")
         self.assertEqual(preset["rec_setting"]["priority"], 4)
 
-    @patch("edcb.requests.post")
-    @patch("edcb.requests.get")
+    @patch("main._http_post")
+    @patch("main._http_get")
     def test_既存設定を保持してサービスだけ追加する(
         self, get: Mock, post: Mock
     ) -> None:
@@ -123,7 +123,7 @@ class EDCBClientTest(unittest.TestCase):
         self.assertIn(("note", "手動メモ"), data)
         self.assertIn(("priority", "4"), data)
 
-    @patch("edcb.requests.post")
+    @patch("main._http_post")
     def test_EPG照合は登録と同じ条件で問い合わせる(self, post: Mock) -> None:
         setting = _parse_rec_setting(_parse_xml(REC_SETTING_XML))
         post.return_value.text = """
@@ -148,7 +148,7 @@ class EDCBClientTest(unittest.TestCase):
         self.assertIn(("contentList", "2047"), data)
         self.assertIn(("ctok", "token"), data)
 
-    @patch("edcb.requests.get")
+    @patch("main._http_get")
     def test_同一キーワードの既存予約をすべて保持する(self, get: Mock) -> None:
         recsetting = REC_SETTING_XML.strip().removeprefix("<root>").removesuffix(
             "</root>"
