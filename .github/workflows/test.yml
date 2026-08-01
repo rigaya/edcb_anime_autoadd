@@ -31,8 +31,8 @@ jobs:
       - name: サンプル設定の検証
         run: |
           python -c "
-          import tomllib, main
+          import tomllib, edcb_anime_autoadd
           config = tomllib.load(open('config.toml.example', 'rb'))
           config['annict_token'] = 'dummy'
-          main.validate_config(config)
+          edcb_anime_autoadd.validate_config(config)
           "

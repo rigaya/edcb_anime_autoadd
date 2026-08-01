@@ -1,6 +1,6 @@
 import unittest
 
-from main import DEFAULT_KEYWORD_RULES, extract_keyword
+from edcb_anime_autoadd import DEFAULT_KEYWORD_RULES, extract_keyword
 
 
 class ExtractKeywordTest(unittest.TestCase):

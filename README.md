@@ -1,65 +1,43 @@
-# edcb_anime_regist
+# edcb_anime_autoadd
 
 Annictから指定クールのTVアニメ一覧を取得し、EDCBへEPGキーワード自動予約を登録するpythonスクリプトです。
 
 基本的にはとりあえずすべて登録してしまい、不要なキーワードの削除を人間が行う、という想定です。
 
-通常はドライランで動作し、`--execute`を明示した場合だけEDCBを更新します。新規登録だけでなく、同じキーワードの既存予約に不足している対象サービスを追加できます。
+通常は登録予定キーワードを表示するだけとし、`--execute`を明示した場合だけEDCBに登録します。新規登録だけでなく、同じキーワードの既存予約に不足している対象サービスを追加できます。
 
-## 主な動作
-
-- 実行日の約2週間後を対象クールとして自動判定
-- 年とクールをコマンドラインで指定可能
-- 地デジ・BS・CSから対象ネットワークを選択
-- 局名の部分一致によるサービス除外
-- EDCBの録画設定プリセットを新規予約へ適用
-- 既存予約の検索条件・録画設定を保持したまま対象サービスだけ追加
-- 対象サービス、除外サービス、更新で追加するサービスを実行前に表示
-- 同一キーワードの既存予約が複数ある場合は、自動更新せず予約IDを警告表示
-- 別作品が同じキーワードになった場合は重複登録せず1件へまとめて警告表示
-- タイトルごとのキーワード上書きと作品除外に対応
-- `--verify`でキーワードが実際にEPGへヒットするか照合
-
-このスクリプトは自動予約を削除したり、既存予約から対象サービスを取り除いたりすることはありません。
+なお、このスクリプトは自動予約を削除したり、既存予約から対象サービスを取り除いたりすることはありません。
 
 ## 必要な環境
 
 - python 3.11以降
 - [Annict](https://annict.com/)のアカウントと個人用アクセストークン
 - HTTPサーバー機能を有効にしたEDCB
-- **[EDCB Material WebUI](https://github.com/EMWUI/EDCB_Material_WebUI)（以下EMWUI）**
+- **[EDCB Material WebUI](https://github.com/EMWUI/EDCB_Material_WebUI)（EMWUI）**
 
 Annictのトークンは読み込み専用で十分です。発行方法は[Annict公式の個人用アクセストークン案内](https://developers.annict.com/docs/authentication/personal-access-token)を参照してください。
 
-このスクリプトはHTTP認証に対応していません。EDCBのHTTPサーバーにダイジェスト認証（`glpasswd`）を設定している場合は使用できません。
+HTTP認証には対応していません。EDCBのHTTPサーバーにダイジェスト認証（`glpasswd`）を設定している場合は使用できません。
 
 ### EDCB側の設定
 
-xtne6f版EDCBの場合、`EpgTimerSrv.ini`の`[SET]`セクションを編集し、EpgTimerSrv.exeを再起動します。
+[基本設定] > [ネットワーク] で、`Httpサーバー機能(WebUI)を使用する` にチェックを入れて下さい。
+- `config.toml`の`edcb.port`を設定した`ポート`と一致させてください(デフォルト`5510`)。
+- `アクセス制御`の**既定値はローカルホストからのアクセスのみを許可します**。 EDCBとは別のマシンでこのスクリプトを実行する場合、実行元のアドレスを追加しないとすべての要求が拒否されます。
 
-```ini
-[SET]
-EnableHttpSrv=1
-HttpPort=5510
-HttpAccessControlList=+127.0.0.1,+::1,+::ffff:127.0.0.1,+192.168.0.0/16
-```
+<img src="edcb_network_settings.png" width="520">
 
-- `EnableHttpSrv`は`1`以上でHTTPサーバー機能が有効になります。EDCBのルートフォルダーに`lua52.dll`が必要です。
-- `HttpPort`は待ち受けポートです。`config.toml`の`edcb.port`と一致させてください。
-- `HttpAccessControlList`はアクセス制御です。**既定値はローカルホストからのアクセスのみを許可します。** EDCBとは別のマシンでこのスクリプトを実行する場合、実行元のアドレスを追加しないとすべての要求が拒否されます。上の例は同一LAN（`192.168.0.0/16`）を許可する場合です。
-- 公開フォルダー（`HttpPublicFolder`、既定はEDCBルートフォルダーの`HttpPublic`）を用意しないと何も応答しません。
-
-続いて、EMWUIの`HttpPublic`と`Setting`をEDCBのフォルダーへ配置します。配置後、`/api/`と`/EMWUI/`が応答するようになります。手順の詳細は[EMWUIのREADME](https://github.com/EMWUI/EDCB_Material_WebUI#導入)を参照してください。ブラウザーで`http://<EDCBのホスト>:5510/EMWUI/`が開ければ準備完了です。
+続いて、EMWUIの`HttpPublic`と`Setting`をEDCBのフォルダーへ配置します。配置後、`/api/`と`/EMWUI/`が応答するようになります。手順の詳細は[EMWUIのREADME](https://github.com/EMWUI/EDCB_Material_WebUI#導入)を参照してください。ブラウザで`http://<EDCBのホスト>:5510/EMWUI/`が開ければ準備完了です。
 
 ## セットアップ
 
-配布物は`main.py`と`config.toml`の2ファイルです。外部パッケージのインストールは必要ありません。
+配布物は`edcb_anime_autoadd.py`と`config.toml`の2ファイルです。
 
 設定ファイルは `config.toml.example` をコピーして、`config.toml`を編集ください。
 
 ## 設定
 
-基本設定は次のとおりです。詳細な例は[`config.toml.example`](config.toml.example)を参照してください。
+詳細な例は[`config.toml.example`](config.toml.example)を参照してください。
 
 ```toml
 annict_token = "YOUR_ANNICT_TOKEN"
@@ -109,7 +87,7 @@ networks = ["terrestrial", "bs"]
 exclude_service_names = ["ＷＯＷＯＷ", "放送大学"]
 ```
 
-空文字を指定するとすべての局へ一致してしまうため、設定エラーとして拒否します。
+空文字を指定するとすべての局へ一致してしまうため、エラーになります。
 
 ### `keyword_rules`
 
@@ -154,13 +132,13 @@ max_length = 0            # 文字数で切り詰めない
 
 ```bash
 # 1. ドライランで決定したキーワードを確認する
-python main.py
+python edcb_anime_autoadd.py
 
 # 2. 気に入らないものを config.toml の [keyword_overrides] へ書き、再度確認
-python main.py
+python edcb_anime_autoadd.py
 
 # 3. 問題なければ反映
-python main.py --execute
+python edcb_anime_autoadd.py --execute
 ```
 
 ### `exclude_titles`
@@ -176,7 +154,7 @@ exclude_titles = ["ワンピース"]
 ### 対象クールを自動判定して確認
 
 ```bash
-python main.py
+python edcb_anime_autoadd.py
 ```
 
 実行日の約2週間後から、冬・春・夏・秋のいずれかを判定します。登録や更新は行いません。
@@ -184,7 +162,7 @@ python main.py
 ### 対象クールを指定して確認
 
 ```bash
-python main.py --year 2026 --season summer
+python edcb_anime_autoadd.py --year 2026 --season summer
 ```
 
 `--year`と`--season`は必ず同時に指定します。`--season`には`winter`、`spring`、`summer`、`autumn`のいずれかを指定してください。
@@ -192,7 +170,7 @@ python main.py --year 2026 --season summer
 ### EDCBへ反映
 
 ```bash
-python main.py --year 2026 --season summer --execute
+python edcb_anime_autoadd.py --year 2026 --season summer --execute
 ```
 
 対象内容を表示したあと、確認プロンプトへ`y`を入力した場合だけ登録・更新します。最初は必ず`--execute`なしで実行し、次を確認してください。
@@ -207,13 +185,13 @@ python main.py --year 2026 --season summer --execute
 別の設定ファイルを使う場合は`--config`で指定できます。
 
 ```bash
-python main.py --config config.example-user.toml
+python edcb_anime_autoadd.py --config config.example-user.toml
 ```
 
 ### キーワードがEPGにヒットするか確認
 
 ```bash
-python main.py --verify
+python edcb_anime_autoadd.py --verify
 ```
 
 決定した各キーワードを、実際に登録するのと同じ検索条件（対象サービス・ジャンル・番組名のみ検索）でEDCBのEPGへ照合し、ヒット件数と番組名の例を表示します。登録も更新も行いません。
@@ -234,7 +212,7 @@ python main.py --verify
 ### 確認プロンプトなしで実行
 
 ```bash
-python main.py --execute --yes
+python edcb_anime_autoadd.py --execute --yes
 ```
 
 `--yes`は`--execute`と同時に指定した場合のみ有効で、単独指定はエラーになります。
@@ -276,6 +254,7 @@ python -m unittest discover -v
 
 - Annictで対象クールかつメディア種別がTVになっている作品だけを取得します。
 - しょぼいカレンダーとの連携や放送時刻による除外は行いません。
+- EDCB専用です。EPGStationなど他の録画システムへ対応する予定はありません。
 - タイトルから広めのキーワードを生成するため、同名作品や派生作品を誤検出する可能性があります。録画されないよりは余分に録画されるほうが安全という方針で、サフィックスは積極的に除去します。
 - `--verify`はEDCBのEPGに含まれる番組しか照合できません。クール開始前は結果が得られません。
 - EDCBの派生版やバージョンによってHTTP APIの形式が異なる場合があります。

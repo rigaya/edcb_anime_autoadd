@@ -4,8 +4,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import Mock, patch
 
 from urllib.error import HTTPError, URLError
-import main as app
-from main import ConfigError, validate_config
+import edcb_anime_autoadd as app
+from edcb_anime_autoadd import ConfigError, validate_config
 
 
 def stub_edcb(edcb: Mock) -> None:
@@ -112,13 +112,16 @@ class KeywordRulesWiringTest(unittest.TestCase):
     """設定ファイルの指定が実際の抽出まで届くことを確認する。"""
 
     def run_main(self, config: dict, argv: list[str], title: str) -> str:
-        with patch("main.load_config", return_value=config), patch(
-            "main.AnnictClient"
-        ) as annict_class, patch("main.EDCBClient") as edcb_class:
+        with patch(
+            "edcb_anime_autoadd.load_config", return_value=config
+        ), patch("edcb_anime_autoadd.AnnictClient") as annict_class, patch(
+            "edcb_anime_autoadd.EDCBClient"
+        ) as edcb_class:
             annict_class.return_value.get_tv_works.return_value = [{"title": title}]
             stub_edcb(edcb_class.return_value)
             output = io.StringIO()
-            with patch("sys.argv", ["main.py", "--year", "2026", "--season", "summer", *argv]):
+            argv = ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer", *argv]
+            with patch("sys.argv", argv):
                 with redirect_stdout(output):
                     app.main()
         return output.getvalue()
@@ -143,9 +146,9 @@ class KeywordRulesWiringTest(unittest.TestCase):
 
 
 class MainSafetyTest(unittest.TestCase):
-    @patch("main.load_config")
-    @patch("main.AnnictClient")
-    @patch("main.EDCBClient")
+    @patch("edcb_anime_autoadd.load_config")
+    @patch("edcb_anime_autoadd.AnnictClient")
+    @patch("edcb_anime_autoadd.EDCBClient")
     def test_サービス詳細を表示し重複予約を更新しない(
         self, edcb_class: Mock, annict_class: Mock, load_config: Mock
     ) -> None:
@@ -177,7 +180,7 @@ class MainSafetyTest(unittest.TestCase):
         }
 
         output = io.StringIO()
-        with patch("sys.argv", ["main.py", "--year", "2026", "--season", "summer"]):
+        with patch("sys.argv", ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer"]):
             with redirect_stdout(output):
                 app.main()
 
@@ -189,9 +192,9 @@ class MainSafetyTest(unittest.TestCase):
 
 
 class KeywordCollisionTest(unittest.TestCase):
-    @patch("main.load_config")
-    @patch("main.AnnictClient")
-    @patch("main.EDCBClient")
+    @patch("edcb_anime_autoadd.load_config")
+    @patch("edcb_anime_autoadd.AnnictClient")
+    @patch("edcb_anime_autoadd.EDCBClient")
     def test_同じキーワードになる作品は先行1件へまとめる(
         self, edcb_class: Mock, annict_class: Mock, load_config: Mock
     ) -> None:
@@ -204,7 +207,7 @@ class KeywordCollisionTest(unittest.TestCase):
         stub_edcb(edcb_class.return_value)
 
         output = io.StringIO()
-        with patch("sys.argv", ["main.py", "--year", "2026", "--season", "summer"]):
+        with patch("sys.argv", ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer"]):
             with redirect_stdout(output):
                 app.main()
 
@@ -216,9 +219,9 @@ class KeywordCollisionTest(unittest.TestCase):
 
 class UnattendedExecutionTest(unittest.TestCase):
     @patch("builtins.input")
-    @patch("main.load_config")
-    @patch("main.AnnictClient")
-    @patch("main.EDCBClient")
+    @patch("edcb_anime_autoadd.load_config")
+    @patch("edcb_anime_autoadd.AnnictClient")
+    @patch("edcb_anime_autoadd.EDCBClient")
     def test_yesを付けると確認を省略して登録する(
         self,
         edcb_class: Mock,
@@ -232,7 +235,7 @@ class UnattendedExecutionTest(unittest.TestCase):
         stub_edcb(edcb)
 
         argv = [
-            "main.py", "--year", "2026", "--season", "summer", "--execute", "--yes",
+            "edcb_anime_autoadd.py", "--year", "2026", "--season", "summer", "--execute", "--yes",
         ]
         with patch("sys.argv", argv):
             with redirect_stdout(io.StringIO()):
@@ -243,7 +246,7 @@ class UnattendedExecutionTest(unittest.TestCase):
         self.assertEqual(edcb.add_keyword.call_args.args[0], "作品名")
 
     def test_execute無しのyesを拒否する(self) -> None:
-        with patch("sys.argv", ["main.py", "--yes"]):
+        with patch("sys.argv", ["edcb_anime_autoadd.py", "--yes"]):
             with redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(SystemExit):
                     app.main()
@@ -252,9 +255,9 @@ class UnattendedExecutionTest(unittest.TestCase):
 
 
 class VerifyTest(unittest.TestCase):
-    @patch("main.load_config")
-    @patch("main.AnnictClient")
-    @patch("main.EDCBClient")
+    @patch("edcb_anime_autoadd.load_config")
+    @patch("edcb_anime_autoadd.AnnictClient")
+    @patch("edcb_anime_autoadd.EDCBClient")
     def test_verifyは登録せずEPGのヒット数を表示する(
         self, edcb_class: Mock, annict_class: Mock, load_config: Mock
     ) -> None:
@@ -271,7 +274,7 @@ class VerifyTest(unittest.TestCase):
         ]
 
         output = io.StringIO()
-        argv = ["main.py", "--year", "2026", "--season", "summer", "--verify"]
+        argv = ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer", "--verify"]
         with patch("sys.argv", argv):
             with redirect_stdout(output):
                 app.main()
@@ -284,7 +287,7 @@ class VerifyTest(unittest.TestCase):
         edcb.update_keyword_services.assert_not_called()
 
     def test_verifyとexecuteの併用を拒否する(self) -> None:
-        with patch("sys.argv", ["main.py", "--verify", "--execute"]):
+        with patch("sys.argv", ["edcb_anime_autoadd.py", "--verify", "--execute"]):
             with redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(SystemExit):
                     app.main()
@@ -295,7 +298,7 @@ class VerifyTest(unittest.TestCase):
 class ApiErrorTest(unittest.TestCase):
     def _run_and_capture_stderr(self) -> str:
         err = io.StringIO()
-        with patch("sys.argv", ["main.py", "--year", "2026", "--season", "summer"]):
+        with patch("sys.argv", ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer"]):
             with redirect_stdout(io.StringIO()), redirect_stderr(err):
                 with self.assertRaises(SystemExit) as raised:
                     app.main()
@@ -303,9 +306,9 @@ class ApiErrorTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
         return err.getvalue()
 
-    @patch("main.load_config")
-    @patch("main.AnnictClient")
-    @patch("main.EDCBClient")
+    @patch("edcb_anime_autoadd.load_config")
+    @patch("edcb_anime_autoadd.AnnictClient")
+    @patch("edcb_anime_autoadd.EDCBClient")
     def test_EDCBへ接続できない場合は確認先を示して中断する(
         self, edcb_class: Mock, annict_class: Mock, load_config: Mock
     ) -> None:
@@ -321,9 +324,9 @@ class ApiErrorTest(unittest.TestCase):
         self.assertIn("HttpAccessControlList", message)
         self.assertIn("URLError", message)
 
-    @patch("main.load_config")
-    @patch("main.AnnictClient")
-    @patch("main.EDCBClient")
+    @patch("edcb_anime_autoadd.load_config")
+    @patch("edcb_anime_autoadd.AnnictClient")
+    @patch("edcb_anime_autoadd.EDCBClient")
     def test_Annict取得失敗時はトークン確認を促す(
         self, edcb_class: Mock, annict_class: Mock, load_config: Mock
     ) -> None:
