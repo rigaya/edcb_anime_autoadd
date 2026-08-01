@@ -1,0 +1,38 @@
+name: test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # READMEが要求する最小バージョン（tomllibが入った3.11）と現行バージョン
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # 依存は標準ライブラリのみなので、インストール手順は無い
+
+      - name: 単体テスト
+        # 外部サービスへは接続しない
+        run: python -m unittest discover -v
+
+      - name: サンプル設定の検証
+        run: |
+          python -c "
+          import tomllib, main
+          config = tomllib.load(open('config.toml.example', 'rb'))
+          config['annict_token'] = 'dummy'
+          main.validate_config(config)
+          "
