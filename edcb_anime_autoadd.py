@@ -760,6 +760,10 @@ _DECORATIVE_BRACKET_OPEN = re.compile(r"[【『「〈《]")
 _DECORATIVE_BRACKET_CLOSE = re.compile(r"[】』」〉》]")
 # "-サブタイトル-" 形式。中身は語の区切りとして残す（るろうに剣心 -明治剣客浪漫譚-）
 _INLINE_DASH = re.compile(r"-([^-]{1,40})-")
+# "～サブタイトル～" 形式。サブタイトル除去が短くなりすぎて見送られたときの受け皿で、
+# 波線だけを区切りへ変える。中身に下限を設けているのは「ぬ〜べ〜」のように
+# 名前の一部となる短い波線を壊さないため（NFKC後、～はU+007E、〜はU+301Cのまま）
+_INLINE_TILDE = re.compile(r"[~〜]([^~〜]{3,40})[~〜]")
 # NFKCすると「Ⅴ」は「V」へ潰れて元がローマ数字だった情報が失われるため、先に落とす。
 # 専用のローマ数字文字が使われるのは続編表記のときだけなので、位置は問わない
 # 例: "クレバテスⅡ-魔獣の王と偽りの勇者伝承-" → "クレバテス-魔獣の王と偽りの勇者伝承-"
@@ -777,9 +781,10 @@ _MARKS = _OPEN_MARK + _CLOSE_MARK + _SEP_MARK
 # この長さ以上の場合、最初のスペース以降を説明文とみなして除去する
 _LONG_SUFFIX_THRESHOLD = 20
 
-# キーワードの上限。これを超える長さはEPGの番組名に載りきらないため、
-# 語の区切りで切り詰める
-_MAX_KEYWORD_LENGTH = 50
+# キーワードの上限。番組名のみを対象に空白区切りのAND検索を行うため、
+# 番組名に載りきらない長さのキーワードはどのみちヒットしない。
+# EPGの番組名には話数やサブタイトル、【新】などの記号も同居することを見込んだ値
+_MAX_KEYWORD_LENGTH = 30
 
 # これ未満のキーワード（およびブロック）は情報量が乏しく、別作品を巻き込む
 _MIN_KEYWORD_LENGTH = 3
@@ -858,6 +863,10 @@ def extract_keyword(title: str, rules: dict | None = None) -> str:
     if rules.get("short_blocks", True):
         result = _drop_short_bracket_tail(result)
         result = _drop_short_blocks(result)
+    if rules.get("symbols", True):
+        # ここまで残った "～…～" は削れなかったサブタイトル。せめて区切りへ変える。
+        # short_blocks の後に置いて、本編側が短くても落とされないようにする
+        result = _INLINE_TILDE.sub(f"{_SEP_MARK}\\1{_SEP_MARK}", result)
     max_length = rules.get("max_length", _MAX_KEYWORD_LENGTH)
     return _shorten(_finalize_keyword(result), int(max_length or 0))
 
@@ -967,7 +976,11 @@ def _drop_short_blocks(keyword: str) -> str:
 
 
 def _shorten(keyword: str, max_length: int) -> str:
-    """長すぎるキーワードを、語の区切りで上限以内に切り詰める。0なら切り詰めない。"""
+    """
+    長すぎるキーワードを上限以内に切り詰める。0なら切り詰めない。
+
+    まず語の区切りで切り、区切りが無くて収まらない場合は語の途中でも切る。
+    """
     if max_length <= 0 or len(keyword) <= max_length:
         return keyword
     tokens = keyword.split(" ")
@@ -976,6 +989,9 @@ def _shorten(keyword: str, max_length: int) -> str:
         if len(shortened) + 1 + len(token) > max_length:
             break
         shortened = f"{shortened} {token}"
+    if len(shortened) > max_length:
+        # 先頭の語だけで上限を超える場合。残しても番組名に載らないので強制的に切る
+        shortened = shortened[:max_length].strip()
     return shortened if len(shortened) >= _MIN_KEYWORD_LENGTH else keyword
 
 

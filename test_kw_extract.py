@@ -2,6 +2,10 @@ import unittest
 
 from edcb_anime_autoadd import DEFAULT_KEYWORD_RULES, extract_keyword
 
+# 切り詰め以外のルールを見るテスト用。max_length に引っかかって
+# 検証したい箇所が消えないようにする
+NO_LIMIT = {**DEFAULT_KEYWORD_RULES, "max_length": 0}
+
 
 class ExtractKeywordTest(unittest.TestCase):
     def test_括弧類の位置を空白として残す(self) -> None:
@@ -22,7 +26,7 @@ class ExtractKeywordTest(unittest.TestCase):
         for opening, closing in brackets:
             with self.subTest(brackets=opening + closing):
                 title = f"{opening}きみを愛する気はない{closing}と言った次期公爵様がなぜか溺愛してきます"
-                self.assertEqual(extract_keyword(title), expected)
+                self.assertEqual(extract_keyword(title, NO_LIMIT), expected)
 
     def test_先頭と末尾の括弧は空白を残さない(self) -> None:
         self.assertEqual(extract_keyword("【推しの子】"), "推しの子")
@@ -96,7 +100,9 @@ class ExtractKeywordTest(unittest.TestCase):
     def test_全角ローマ数字は途中にあっても除去する(self) -> None:
         # NFKCで「Ⅴ」は「V」へ潰れるため、正規化前に落とす必要がある
         self.assertEqual(
-            extract_keyword("ダンジョンに出会いを求めるのは間違っているだろうかⅤ 豊穣の女神篇"),
+            extract_keyword(
+                "ダンジョンに出会いを求めるのは間違っているだろうかⅤ 豊穣の女神篇", NO_LIMIT
+            ),
             "ダンジョンに出会いを求めるのは間違っているだろうか 豊穣の女神篇",
         )
 
@@ -115,7 +121,7 @@ class ExtractKeywordTest(unittest.TestCase):
             "銀河特急 ミルキー サブウェイ",
         )
         self.assertEqual(
-            extract_keyword("New PANTY & STOCKING with GARTERBELT"),
+            extract_keyword("New PANTY & STOCKING with GARTERBELT", NO_LIMIT),
             "New PANTY STOCKING with GARTERBELT",
         )
         # 「…」はNFKCで「...」になる
@@ -155,7 +161,32 @@ class ExtractKeywordTest(unittest.TestCase):
 
         self.assertEqual(
             extract_keyword(title),
-            "信じていた仲間達にダンジョン奥地で殺されかけたがギフト 無限ガチャ",
+            "信じていた仲間達にダンジョン奥地で殺されかけたがギフト",
+        )
+
+    def test_語の区切りが無い場合は途中で切り詰める(self) -> None:
+        # 空白が現れないので、語の区切りでは上限まで縮められない
+        title = "あ" * 40
+        rules = {**DEFAULT_KEYWORD_RULES, "max_length": 30}
+
+        self.assertEqual(extract_keyword(title, rules), "あ" * 30)
+
+    def test_上限を0にすると切り詰めない(self) -> None:
+        title = "あ" * 40
+
+        self.assertEqual(extract_keyword(title, NO_LIMIT), title)
+
+    def test_削れなかった波線サブタイトルは区切りへ変える(self) -> None:
+        # 本編が短くサブタイトル除去が見送られる。波線を残すと番組名と一致しない
+        self.assertEqual(
+            extract_keyword("田中～年齢イコール彼女いない歴の魔法使い～", NO_LIMIT),
+            "田中 年齢イコール彼女いない歴の魔法使い",
+        )
+
+    def test_名前の一部の短い波線は残す(self) -> None:
+        self.assertEqual(
+            extract_keyword("地獄先生ぬ〜べ〜", {**NO_LIMIT, "subtitle": False}),
+            "地獄先生ぬ〜べ〜",
         )
 
 
@@ -214,7 +245,8 @@ class KeywordRulesTest(unittest.TestCase):
         title = "才女のお世話 高嶺の花だらけな名門校で、学園一のお嬢様のお世話係になりました"
 
         self.assertEqual(
-            extract_keyword(title, self.rules(long_description=False)), title
+            extract_keyword(title, self.rules(long_description=False, max_length=0)),
+            title,
         )
 
     def test_symbolsを無効にすると装飾記号が残る(self) -> None:
