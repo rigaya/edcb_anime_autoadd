@@ -186,6 +186,31 @@ def _is_enabled(parent: ET.Element, name: str) -> bool:
     return parent.findtext(name) == "1"
 
 
+def _normalize_preset_name(name: str) -> str:
+    """プリセット名を照合用に正規化する（全角半角・大文字小文字・前後空白の揺れを吸収）。"""
+    return unicodedata.normalize("NFKC", name).strip().casefold()
+
+
+# 既定プリセット（ID 0）の名前は、EpgTimerの画面上は「デフォルト」だが、
+# HTTPサーバーが返すのは "Default"。利用者がどちらで書いても通るようにする。
+_PRESET_NAME_ALIASES = (("デフォルト", "Default"),)
+
+
+def _preset_name_candidates(name: str) -> list[set[str]]:
+    """
+    プリセット名の照合候補を優先順に返す（正規化済み）。
+
+    まず指定どおりの名前で探し、見つからなければ別表記を試す。
+    """
+    normalized = _normalize_preset_name(name)
+    candidates = [{normalized}]
+    for group in _PRESET_NAME_ALIASES:
+        aliases = {_normalize_preset_name(alias) for alias in group}
+        if normalized in aliases:
+            candidates.append(aliases - {normalized})
+    return candidates
+
+
 def _parse_rec_setting(parent: ET.Element) -> dict:
     rs = parent.find("recsetting")
     if rs is None:
@@ -523,25 +548,45 @@ class EDCBClient:
             )
         return result
 
-    def get_recording_preset(self, preset_id: int) -> dict:
-        """EDCBの録画設定プリセットを取得する。"""
+    def get_recording_preset(
+        self, preset_id: int | None = None, preset_name: str | None = None
+    ) -> dict:
+        """
+        EDCBの録画設定プリセットを取得する。
+
+        preset_name を与えた場合は名前で探す。EDCBのプリセットIDは
+        並び順で振り直されるため、名前で指定するほうが安定する。
+        """
         resp = _http_get(f"{self._base}/api/EnumRecPreset", timeout=10)
         resp.raise_for_status()
         root = _parse_xml(resp.text)
-        available: list[str] = []
+        presets: list[tuple[int, str, ET.Element]] = []
         for info in root.iter("recpresetinfo"):
-            current_id = int(info.findtext("id") or "-1")
-            name = info.findtext("name") or f"Preset {current_id}"
-            available.append(f"{current_id}:{name}")
-            if current_id == preset_id:
-                return {
-                    "id": current_id,
-                    "name": name,
-                    "rec_setting": _parse_rec_setting(info),
-                }
-        choices = ", ".join(available) or "なし"
+            pid = int(info.findtext("id") or "-1")
+            presets.append((pid, info.findtext("name") or f"Preset {pid}", info))
+
+        def found(pid: int, name: str, info: ET.Element) -> dict:
+            return {"id": pid, "name": name, "rec_setting": _parse_rec_setting(info)}
+
+        if preset_name is not None:
+            for wanted in _preset_name_candidates(preset_name):
+                for pid, name, info in presets:
+                    if _normalize_preset_name(name) in wanted:
+                        return found(pid, name, info)
+        else:
+            target = 0 if preset_id is None else preset_id
+            for pid, name, info in presets:
+                if pid == target:
+                    return found(pid, name, info)
+
+        choices = ", ".join(f"{pid}:{name}" for pid, name, _ in presets) or "なし"
+        if preset_name is not None:
+            raise RuntimeError(
+                f"録画プリセット「{preset_name}」が見つかりません"
+                f"（利用可能: {choices}）"
+            )
         raise RuntimeError(
-            f"録画プリセットID {preset_id} が見つかりません（利用可能: {choices}）"
+            f"録画プリセットID {target} が見つかりません（利用可能: {choices}）"
         )
 
     # ------------------------------------------------------------------ #
@@ -1031,9 +1076,25 @@ def validate_config(value: object) -> dict:
     recording = config.get("recording", {})
     if not isinstance(recording, dict):
         raise ConfigError("recording はマッピングで指定してください")
-    preset_id = recording.get("preset_id", 0)
-    if isinstance(preset_id, bool) or not isinstance(preset_id, int) or preset_id < 0:
-        raise ConfigError("recording.preset_id は0以上の整数で指定してください")
+    preset_id = recording.get("preset_id")
+    preset_name = recording.get("preset_name")
+    if preset_id is not None and preset_name is not None:
+        raise ConfigError(
+            "recording.preset_id と recording.preset_name は"
+            "どちらか一方だけ指定してください"
+        )
+    if preset_name is not None:
+        if not isinstance(preset_name, str) or not preset_name.strip():
+            raise ConfigError(
+                "recording.preset_name は空でない文字列で指定してください"
+            )
+    elif preset_id is not None:
+        if (
+            isinstance(preset_id, bool)
+            or not isinstance(preset_id, int)
+            or preset_id < 0
+        ):
+            raise ConfigError("recording.preset_id は0以上の整数で指定してください")
 
     services = config.get("services", {})
     if not isinstance(services, dict):
@@ -1232,7 +1293,12 @@ def main() -> None:
     network_types = set(
         config.get("services", {}).get("networks", ["terrestrial", "bs"])
     )
-    recording_preset_id = int(config.get("recording", {}).get("preset_id", 0))
+    recording_config = config.get("recording", {})
+    recording_preset_name = recording_config.get("preset_name")
+    recording_preset_id = recording_config.get("preset_id")
+    if recording_preset_name is None:
+        # 名前指定が無ければID指定。どちらも無ければデフォルト（ID 0）
+        recording_preset_id = int(recording_preset_id or 0)
 
     # ---------------------------------------------------------------- #
     # 1. Annict からアニメ一覧取得
@@ -1299,7 +1365,9 @@ def main() -> None:
             print(f"        - {_service_label(service)}")
 
     try:
-        recording_preset = edcb.get_recording_preset(recording_preset_id)
+        recording_preset = edcb.get_recording_preset(
+            preset_id=recording_preset_id, preset_name=recording_preset_name
+        )
     except API_ERRORS as exc:
         _abort(
             f"EDCB ({edcb_label}) から録画プリセットを取得できません。",

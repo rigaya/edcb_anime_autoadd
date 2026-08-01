@@ -50,6 +50,33 @@ class ConfigValidationTest(unittest.TestCase):
 
         self.assertIs(validate_config(config), config)
 
+    def test_プリセット名の指定を受理する(self) -> None:
+        config = valid_config()
+        config["recording"] = {"preset_name": "アニメ"}
+
+        self.assertIs(validate_config(config), config)
+
+    def test_プリセットのIDと名前の同時指定を拒否する(self) -> None:
+        config = valid_config()
+        config["recording"] = {"preset_id": 3, "preset_name": "アニメ"}
+
+        with self.assertRaisesRegex(ConfigError, "どちらか一方"):
+            validate_config(config)
+
+    def test_空のプリセット名を拒否する(self) -> None:
+        config = valid_config()
+        config["recording"] = {"preset_name": "  "}
+
+        with self.assertRaisesRegex(ConfigError, "recording.preset_name"):
+            validate_config(config)
+
+    def test_負のプリセットIDを拒否する(self) -> None:
+        config = valid_config()
+        config["recording"] = {"preset_id": -1}
+
+        with self.assertRaisesRegex(ConfigError, "recording.preset_id"):
+            validate_config(config)
+
     def test_ネットワーク種別はリストに限定する(self) -> None:
         config = valid_config()
         config["services"]["networks"] = "bs"
@@ -143,6 +170,48 @@ class KeywordRulesWiringTest(unittest.TestCase):
 
         self.assertIn('"花子くん"', displayed)
         self.assertNotIn('"地縛少年花子くん"', displayed)
+
+
+class RecordingPresetWiringTest(unittest.TestCase):
+    """recording の指定がEDCBへの問い合わせまで届くことを確認する。"""
+
+    def run_main(self, config: dict) -> Mock:
+        with patch(
+            "edcb_anime_autoadd.load_config", return_value=config
+        ), patch("edcb_anime_autoadd.AnnictClient") as annict_class, patch(
+            "edcb_anime_autoadd.EDCBClient"
+        ) as edcb_class:
+            annict_class.return_value.get_tv_works.return_value = [{"title": "作品"}]
+            stub_edcb(edcb_class.return_value)
+            argv = ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer"]
+            with patch("sys.argv", argv):
+                with redirect_stdout(io.StringIO()):
+                    app.main()
+        return edcb_class.return_value.get_recording_preset
+
+    def test_プリセット名がEDCBへ渡る(self) -> None:
+        config = valid_config()
+        config["recording"] = {"preset_name": "アニメ"}
+
+        get_preset = self.run_main(config)
+
+        get_preset.assert_called_once_with(preset_id=None, preset_name="アニメ")
+
+    def test_プリセットIDがEDCBへ渡る(self) -> None:
+        config = valid_config()
+        config["recording"] = {"preset_id": 3}
+
+        get_preset = self.run_main(config)
+
+        get_preset.assert_called_once_with(preset_id=3, preset_name=None)
+
+    def test_未指定なら既定プリセットを使う(self) -> None:
+        config = valid_config()
+        del config["recording"]
+
+        get_preset = self.run_main(config)
+
+        get_preset.assert_called_once_with(preset_id=0, preset_name=None)
 
 
 class MainSafetyTest(unittest.TestCase):

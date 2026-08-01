@@ -7,7 +7,11 @@ host = "192.168.0.1"
 port = 5510
 
 [recording]
-preset_id = 0
+# 新規登録へ適用する録画プリセット。プリセットはEpgTimerで作る。
+# 未指定なら既定のプリセット（「デフォルト」/ ID 0）を使う。
+# 名前は http://<EDCBのホスト>:5510/api/EnumRecPreset で確認できる。
+# preset_name = "アニメ"
+# preset_id = 1   # 名前ではなくIDで指定する場合（IDは並べ替えでずれる）
 
 [services]
 networks = ["terrestrial", "bs"]
@@ -15,14 +19,14 @@ networks = ["terrestrial", "bs"]
 # タイトル簡略化ルールのオンオフ。すべて既定で有効なので、
 # 切りたいものだけ false を書けばよい
 [keyword_rules]
-# series_number = true    # 続編番号（第2期 / 2nd Season / Ⅴ / 末尾の 2 / Part 2 / Act.2）
-# episode_number = true   # 話数以降（第1話「…」など）
-# subtitle = true         # サブタイトル（～…～ / ＜再編集版＞ / ：以降 / 末尾の括弧 / 〇〇編）
-# english_subtitle = true # 末尾の英語サブタイトル（The Final Season など）
-# long_description = true # 末尾の長い説明文（ラノベ風の長いタイトル）
-# symbols = true          # 装飾記号を空白へ置換（☆ ♪ & … -…- など）
-# brackets = true         # 括弧を空白へ置換（「」『』【】() など）
-# short_blocks = true     # 短すぎる断片の除去（括弧を空白にした結果2文字以下になるもの）
+# series_number = false    # 続編番号（第2期 / 2nd Season / Ⅴ / 末尾の 2 / Part 2 / Act.2）
+# episode_number = false   # 話数以降（第1話「…」など）
+# subtitle = false         # サブタイトル（～…～ / ＜再編集版＞ / ：以降 / 末尾の括弧 / 〇〇編）
+# english_subtitle = false # 末尾の英語サブタイトル（The Final Season など）
+# long_description = false # 末尾の長い説明文（ラノベ風の長いタイトル）
+# symbols = false          # 装飾記号を空白へ置換（☆ ♪ & … -…- など）
+# brackets = false         # 括弧を空白へ置換（「」『』【】() など）
+# short_blocks = false     # 短すぎる断片の除去（括弧を空白にした結果2文字以下になるもの）
 # max_length = 50         # キーワードの上限文字数（0で無制限）
 
 # 自動抽出したキーワードが気に入らない場合、ここで直接指定する。

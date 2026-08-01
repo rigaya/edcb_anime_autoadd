@@ -85,6 +85,68 @@ class EDCBClientTest(unittest.TestCase):
         self.assertEqual(preset["name"], "アニメ")
         self.assertEqual(preset["rec_setting"]["priority"], 4)
 
+    @patch("edcb_anime_autoadd._http_get")
+    def test_プリセットを名前で取得する(self, get: Mock) -> None:
+        get.return_value.text = REC_SETTING_XML.replace(
+            "<root>", '<entry><items><recpresetinfo><id>3</id><name>アニメ</name>'
+        ).replace(
+            "</root>", "</recpresetinfo></items></entry>"
+        )
+
+        # 全角半角と大文字小文字の揺れは吸収する
+        preset = EDCBClient("localhost", 5510).get_recording_preset(
+            preset_name=" ｱﾆﾒ "
+        )
+
+        self.assertEqual(preset["id"], 3)
+        self.assertEqual(preset["name"], "アニメ")
+
+    @patch("edcb_anime_autoadd._http_get")
+    def test_デフォルトとDefaultを相互に読み替える(self, get: Mock) -> None:
+        # HTTPサーバーはID 0の名前を "Default" で返すが、EpgTimerの画面上は「デフォルト」
+        get.return_value.text = REC_SETTING_XML.replace(
+            "<root>", '<entry><items><recpresetinfo><id>0</id><name>Default</name>'
+        ).replace(
+            "</root>", "</recpresetinfo></items></entry>"
+        )
+
+        preset = EDCBClient("localhost", 5510).get_recording_preset(
+            preset_name="デフォルト"
+        )
+
+        self.assertEqual(preset["id"], 0)
+        self.assertEqual(preset["name"], "Default")
+
+    @patch("edcb_anime_autoadd._http_get")
+    def test_同名のプリセットがあれば読み替えより優先する(self, get: Mock) -> None:
+        setting = REC_SETTING_XML.strip().removeprefix("<root>").removesuffix("</root>")
+        get.return_value.text = (
+            "<entry><items>"
+            f"<recpresetinfo><id>0</id><name>Default</name>{setting}</recpresetinfo>"
+            f"<recpresetinfo><id>1</id><name>デフォルト</name>{setting}</recpresetinfo>"
+            "</items></entry>"
+        )
+
+        preset = EDCBClient("localhost", 5510).get_recording_preset(
+            preset_name="デフォルト"
+        )
+
+        self.assertEqual(preset["id"], 1)
+
+    @patch("edcb_anime_autoadd._http_get")
+    def test_プリセット名が見つからない場合は候補を示す(self, get: Mock) -> None:
+        get.return_value.text = REC_SETTING_XML.replace(
+            "<root>", '<entry><items><recpresetinfo><id>3</id><name>アニメ</name>'
+        ).replace(
+            "</root>", "</recpresetinfo></items></entry>"
+        )
+
+        with self.assertRaises(RuntimeError) as ctx:
+            EDCBClient("localhost", 5510).get_recording_preset(preset_name="映画")
+
+        self.assertIn("映画", str(ctx.exception))
+        self.assertIn("3:アニメ", str(ctx.exception))
+
     @patch("edcb_anime_autoadd._http_post")
     @patch("edcb_anime_autoadd._http_get")
     def test_既存設定を保持してサービスだけ追加する(
