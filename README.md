@@ -1,6 +1,8 @@
 # edcb_anime_regist
 
-Annictから指定クールのTVアニメ一覧を取得し、EDCBへEPGキーワード自動予約を登録するPythonスクリプトです。
+Annictから指定クールのTVアニメ一覧を取得し、EDCBへEPGキーワード自動予約を登録するpythonスクリプトです。
+
+基本的にはとりあえずすべて登録してしまい、不要なキーワードの削除を人間が行う、という想定です。
 
 通常はドライランで動作し、`--execute`を明示した場合だけEDCBを更新します。新規登録だけでなく、同じキーワードの既存予約に不足している対象サービスを追加できます。
 
@@ -18,27 +20,18 @@ Annictから指定クールのTVアニメ一覧を取得し、EDCBへEPGキー�
 - タイトルごとのキーワード上書きと作品除外に対応
 - `--verify`でキーワードが実際にEPGへヒットするか照合
 
-このスクリプトは自動予約を削除せず、既存予約から対象サービスを取り除くこともありません。
+このスクリプトは自動予約を削除したり、既存予約から対象サービスを取り除いたりすることはありません。
 
 ## 必要な環境
 
-- Python 3.11以降
+- python 3.11以降
 - [Annict](https://annict.com/)のアカウントと個人用アクセストークン
 - HTTPサーバー機能を有効にしたEDCB
 - **[EDCB Material WebUI](https://github.com/EMWUI/EDCB_Material_WebUI)（以下EMWUI）**
 
-このスクリプトが使うAPIは、EDCB本体ではなくEMWUIが提供しています。EDCBのHTTPサーバー機能を有効にするだけでは動作しません。
-
-- `GET /api/EnumService`
-- `GET /api/EnumRecPreset`
-- `GET /api/EnumAutoAdd`
-- `POST /api/SetAutoAdd`
-- `POST /api/SearchEvent`（`--verify`で使用）
-- `GET /EMWUI/autoaddepginfo.html`（CSRFトークンの取得元）
-
-開発時は[xtne6f版EDCB](https://github.com/xtne6f/EDCB)のEpgTimerSrv HTTPサーバーとEMWUIの組み合わせで確認しています。
-
 Annictのトークンは読み込み専用で十分です。発行方法は[Annict公式の個人用アクセストークン案内](https://developers.annict.com/docs/authentication/personal-access-token)を参照してください。
+
+このスクリプトはHTTP認証に対応していません。EDCBのHTTPサーバーにダイジェスト認証（`glpasswd`）を設定している場合は使用できません。
 
 ### EDCB側の設定
 
@@ -56,31 +49,13 @@ HttpAccessControlList=+127.0.0.1,+::1,+::ffff:127.0.0.1,+192.168.0.0/16
 - `HttpAccessControlList`はアクセス制御です。**既定値はローカルホストからのアクセスのみを許可します。** EDCBとは別のマシンでこのスクリプトを実行する場合、実行元のアドレスを追加しないとすべての要求が拒否されます。上の例は同一LAN（`192.168.0.0/16`）を許可する場合です。
 - 公開フォルダー（`HttpPublicFolder`、既定はEDCBルートフォルダーの`HttpPublic`）を用意しないと何も応答しません。
 
-各設定値の詳細はEDCB付属の`Document/Readme_Mod.txt`の「CivetWebの組み込みについて」を参照してください。
-
 続いて、EMWUIの`HttpPublic`と`Setting`をEDCBのフォルダーへ配置します。配置後、`/api/`と`/EMWUI/`が応答するようになります。手順の詳細は[EMWUIのREADME](https://github.com/EMWUI/EDCB_Material_WebUI#導入)を参照してください。ブラウザーで`http://<EDCBのホスト>:5510/EMWUI/`が開ければ準備完了です。
-
-このスクリプトはHTTP認証に対応していません。EDCBのHTTPサーバーにダイジェスト認証（`glpasswd`）を設定している場合は使用できません。
-
-EDCBのHTTPサーバーをインターネットへ直接公開しないでください。LANの外から利用する必要がある場合は、EDCBのドキュメントが推奨するSSHポートフォワーディングなどを利用してください。
 
 ## セットアップ
 
 配布物は`main.py`と`config.toml`の2ファイルです。外部パッケージのインストールは必要ありません。
 
-Linux、macOS、WSLの場合:
-
-```bash
-cp config.toml.example config.toml
-```
-
-Windows PowerShellの場合:
-
-```powershell
-Copy-Item config.toml.example config.toml
-```
-
-`config.toml`はGitの管理対象外です。Annictトークンをリポジトリへコミットしないでください。
+設定ファイルは `config.toml.example` をコピーして、`config.toml`を編集ください。
 
 ## 設定
 
@@ -100,6 +75,8 @@ preset_id = 0
 
 [services]
 networks = ["terrestrial", "bs"]
+
+[keyword_rules]
 
 [keyword_overrides]
 ```
@@ -132,25 +109,82 @@ networks = ["terrestrial", "bs"]
 exclude_service_names = ["ＷＯＷＯＷ", "放送大学"]
 ```
 
-空文字を指定するとすべての局へ一致してしまうため、設定エラーとして拒否します。ドライランでは対象局と除外局の両方を表示するので、意図した選択になっているか確認してください。
+空文字を指定するとすべての局へ一致してしまうため、設定エラーとして拒否します。
+
+### `keyword_rules`
+
+Annictのタイトルから登録キーワードを作るとき、装飾・シリーズ番号・括弧書きなどを自動的に整理します。整理はルールグループに分かれていて、この設定で個別に無効化できます。
+
+すべて既定で有効なので、**切りたいものだけ`false`を書けば**よく、書かなかった項目は有効なままです。
+
+```toml
+[keyword_rules]
+english_subtitle = false  # 英語サブタイトルは残したい
+max_length = 0            # 文字数で切り詰めない
+```
+
+| 項目 | 既定 | 内容 | 例 |
+| --- | --- | --- | --- |
+| `series_number` | `true` | 続編番号を除去 | `地縛少年花子くん2 後編` → `地縛少年花子くん` |
+| `episode_number` | `true` | 話数以降を除去 | `Fate/strange Fake 第1話「英霊事件」` → `Fate/strange Fake` |
+| `subtitle` | `true` | 末尾のサブタイトルを除去 | `新幹線変形ロボ シンカリオン＜特別ダイヤ版＞` → `新幹線変形ロボ シンカリオン` |
+| `english_subtitle` | `true` | 末尾の英語サブタイトルを除去 | `進撃の巨人 The Final Season` → `進撃の巨人` |
+| `long_description` | `true` | 末尾の長い説明文を除去 | `才女のお世話 高嶺の花だらけな名門校で、…` → `才女のお世話` |
+| `symbols` | `true` | 装飾記号を空白へ置換 | `銀河特急 ミルキー☆サブウェイ` → `銀河特急 ミルキー サブウェイ` |
+| `brackets` | `true` | 括弧を空白へ置換 | `るろうに剣心 -明治剣客浪漫譚-` → `るろうに剣心 明治剣客浪漫譚` |
+| `short_blocks` | `true` | 短すぎる断片を除去 | `女神「異世界転生何になりたいですか」俺「勇者の肋骨で」` → `異世界転生何になりたいですか 勇者の肋骨で` |
+| `max_length` | `50` | この文字数を超えたら語の区切りで切り詰め（`0`で無制限） | |
+
+`series_number`が対象にするのは`第2期`、`第2クール`、`3期`、`2nd Season`、`2nd STAGE`、`第6シリーズ`、`Part 2`、`Act.2`、`Ⅴ`、末尾の1桁の数字などです。
+
+`subtitle`が対象にするのは`～〇〇編～`、`＜再編集版＞`、`：`以降、末尾の括弧書き、`〇〇編`です。
+
 
 ### `keyword_overrides`
 
-Annictのタイトルから自動抽出したキーワードを作品ごとに上書きします。キーにはAnnict上の完全なタイトルを指定します。
+自動抽出の結果を作品ごとに上書きします。キーにはAnnict上の完全なタイトルを指定します。
 
 ```toml
 [keyword_overrides]
 "進撃の巨人 The Final Season" = "進撃の巨人"
 ```
 
-タイトルの装飾、シリーズ番号、括弧書きなどは自動的に整理します。整理の方針は次のとおりです。
+こちらはクールをまたいで維持する恒久的な指定向けです。クールごとの調整は次の`keyword_overrides_file`のほうが扱いやすいです。
 
-- シリーズ番号やサブタイトル（`第2期`、`2nd STAGE`、`Ⅴ`、`〜〇〇編`、`第1話「…」`など）は除去します。
-- 括弧や装飾記号（`☆`、`&`、`…`、`-…-`）は空白へ置き換えます。EDCBの`andKey`は空白区切りでAND検索になるため、EPG側の表記に記号が残っていてもヒットします。
-- 括弧の中身が2文字以下の場合（`（仮）`など）は、その括弧より後ろを捨てます。
-- 50文字を超える場合は、空白の区切りで収まる位置まで切り詰めます。
+### `keyword_overrides_file`
 
-ただし別作品と同じキーワードになる可能性があります。ドライラン結果を確認し、必要に応じてこの設定で調整してください。
+`--export-keywords`で書き出した上書き用ファイルを読み込みます。
+
+```toml
+keyword_overrides_file = "keywords.toml"
+```
+
+ドライランの結果を見てから登録名を直す流れは次のとおりです。
+
+```bash
+# 1. 決定したキーワードを書き出す（登録はしない）
+python main.py --export-keywords keywords.toml
+
+# 2. keywords.toml の右側の値を編集する
+
+# 3. config.toml へ keyword_overrides_file = "keywords.toml" を追記し、結果を確認
+python main.py
+
+# 4. 問題なければ反映
+python main.py --execute
+```
+
+書き出したファイルは`[keyword_overrides]`テーブルを持つTOMLです。
+
+```toml
+[keyword_overrides]
+"進撃の巨人 The Final Season" = "進撃の巨人"
+"ONE PIECE FILM" = "ONE PIECE"  # 別作品と同じキーワード（先行: ONE PIECE）
+```
+
+再度`--export-keywords`を実行しても、**すでにファイルにある値は編集済みとみなして上書きしません**。新しいタイトルだけが追記されます。自動抽出へ戻したい場合はその行を削除してください。対象クールに含まれないタイトルは、以前の編集を失わないようファイル末尾へ退避します。
+
+同じタイトルが`keyword_overrides`とこのファイルの両方にある場合は、`keyword_overrides`（インライン指定）を優先します。
 
 ### `exclude_titles`
 
@@ -199,6 +233,16 @@ python main.py --year 2026 --season summer --execute
 python main.py --config config.example-user.toml
 ```
 
+### 登録キーワードを書き出して手直しする
+
+```bash
+python main.py --export-keywords keywords.toml
+```
+
+決定したキーワードを上書き用のTOMLへ書き出します。値を編集し、`config.toml`へ`keyword_overrides_file = "keywords.toml"`を追記すると、編集内容が登録キーワードとして使われます。詳細は[`keyword_overrides_file`](#keyword_overrides_file)を参照してください。
+
+すでにファイルがある場合、そこに書かれた値は編集済みとみなして保持し、新しいタイトルだけを追記します。`--execute`や`--verify`と併用できます。
+
 ### キーワードがEPGにヒットするか確認
 
 ```bash
@@ -214,7 +258,7 @@ python main.py --verify
     26件  "キングダム"  (キングダム 第5シリーズ 第1話)
 ```
 
-ヒット0件のキーワードは、実際の番組名と一致していない可能性があります。`keyword_overrides`で調整してください。
+ヒット0件のキーワードは、実際の番組名と一致していない可能性があります。`--export-keywords`と`keyword_overrides_file`で調整してください。
 
 **EDCBのEPGは通常8日程度先までしか保持しません。** クールの開始前に実行すると新番組がまだEPGに存在せず、すべて0件になります。放送開始後に実行してください。既存予約については、その予約に保存されている検索条件をそのまま使って照合します。
 
@@ -222,13 +266,11 @@ python main.py --verify
 
 ### 確認プロンプトなしで実行
 
-cronやタスクスケジューラーから定期実行する場合は`--yes`を併用します。
-
 ```bash
 python main.py --execute --yes
 ```
 
-`--yes`は`--execute`と同時に指定した場合のみ有効で、単独指定はエラーになります。目視確認を省略するため、まず`--execute`なしで内容を確認してから使ってください。
+`--yes`は`--execute`と同時に指定した場合のみ有効で、単独指定はエラーになります。
 
 ## 既存予約の扱い
 
@@ -240,20 +282,6 @@ Annict作品から決定したキーワードと、EDCBの`andKey`が完全一�
 - 同じキーワードの既存予約が複数あれば、更新先を一意に決められないため該当作品をスキップ
 
 同一キーワードの予約が複数ある場合でも、関係のない作品の処理は継続します。
-
-また、同じクール内の別作品から同一のキーワードが生成された場合は、先に処理した作品の1件だけを登録・更新します。EDCBに同じ`andKey`の自動予約を増やしても録画対象は変わらず、次回実行時に更新先を一意に決められなくなるためです。作品を分けたい場合は`keyword_overrides`でキーワードを指定してください。
-
-## エラー時の動作
-
-次の場合はEDCBを更新する前に中断します。
-
-- 設定ファイルの必須値や型が不正
-- 対象サービスが0件
-- 指定した録画プリセットが存在しない
-- 抽出されたキーワードが空
-- 登録前のAnnictまたはEDCBへの接続・情報取得に失敗
-
-実行中に個別の登録・更新だけが失敗した場合は、エラーを表示して残りの処理を継続します。処理全体を巻き戻す機能はありません。
 
 ## うまく動かないとき
 
@@ -285,6 +313,17 @@ python -m unittest discover -v
 - `--verify`はEDCBのEPGに含まれる番組しか照合できません。クール開始前は結果が得られません。
 - EDCBの派生版やバージョンによってHTTP APIの形式が異なる場合があります。
 - AnnictとEDCBのAPI変更により動作しなくなる可能性があります。
+
+## 使用API
+
+- `GET /api/EnumService`
+- `GET /api/EnumRecPreset`
+- `GET /api/EnumAutoAdd`
+- `POST /api/SetAutoAdd`
+- `POST /api/SearchEvent`（`--verify`で使用）
+- `GET /EMWUI/autoaddepginfo.html`（CSRFトークンの取得元）
+
+開発時は[xtne6f版EDCB](https://github.com/xtne6f/EDCB)のEpgTimerSrv HTTPサーバーとEMWUIの組み合わせで確認しています。
 
 ## ライセンス
 
