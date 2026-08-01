@@ -147,44 +147,21 @@ max_length = 0            # 文字数で切り詰めない
 ```toml
 [keyword_overrides]
 "進撃の巨人 The Final Season" = "進撃の巨人"
+"機動戦士Gundam GQuuuuuuX" = "GQuuuuuuX"
 ```
 
-こちらはクールをまたいで維持する恒久的な指定向けです。クールごとの調整は次の`keyword_overrides_file`のほうが扱いやすいです。
-
-### `keyword_overrides_file`
-
-`--export-keywords`で書き出した上書き用ファイルを読み込みます。
-
-```toml
-keyword_overrides_file = "keywords.toml"
-```
-
-ドライランの結果を見てから登録名を直す流れは次のとおりです。
+ドライランで`Annictタイトル → "キーワード"`が表示されるので、直したいものだけこの表へ書き足してください。行を消せば自動抽出へ戻ります。
 
 ```bash
-# 1. 決定したキーワードを書き出す（登録はしない）
-python main.py --export-keywords keywords.toml
-
-# 2. keywords.toml の右側の値を編集する
-
-# 3. config.toml へ keyword_overrides_file = "keywords.toml" を追記し、結果を確認
+# 1. ドライランで決定したキーワードを確認する
 python main.py
 
-# 4. 問題なければ反映
+# 2. 気に入らないものを config.toml の [keyword_overrides] へ書き、再度確認
+python main.py
+
+# 3. 問題なければ反映
 python main.py --execute
 ```
-
-書き出したファイルは`[keyword_overrides]`テーブルを持つTOMLです。
-
-```toml
-[keyword_overrides]
-"進撃の巨人 The Final Season" = "進撃の巨人"
-"ONE PIECE FILM" = "ONE PIECE"  # 別作品と同じキーワード（先行: ONE PIECE）
-```
-
-再度`--export-keywords`を実行しても、**すでにファイルにある値は編集済みとみなして上書きしません**。新しいタイトルだけが追記されます。自動抽出へ戻したい場合はその行を削除してください。対象クールに含まれないタイトルは、以前の編集を失わないようファイル末尾へ退避します。
-
-同じタイトルが`keyword_overrides`とこのファイルの両方にある場合は、`keyword_overrides`（インライン指定）を優先します。
 
 ### `exclude_titles`
 
@@ -233,16 +210,6 @@ python main.py --year 2026 --season summer --execute
 python main.py --config config.example-user.toml
 ```
 
-### 登録キーワードを書き出して手直しする
-
-```bash
-python main.py --export-keywords keywords.toml
-```
-
-決定したキーワードを上書き用のTOMLへ書き出します。値を編集し、`config.toml`へ`keyword_overrides_file = "keywords.toml"`を追記すると、編集内容が登録キーワードとして使われます。詳細は[`keyword_overrides_file`](#keyword_overrides_file)を参照してください。
-
-すでにファイルがある場合、そこに書かれた値は編集済みとみなして保持し、新しいタイトルだけを追記します。`--execute`や`--verify`と併用できます。
-
 ### キーワードがEPGにヒットするか確認
 
 ```bash
@@ -258,7 +225,7 @@ python main.py --verify
     26件  "キングダム"  (キングダム 第5シリーズ 第1話)
 ```
 
-ヒット0件のキーワードは、実際の番組名と一致していない可能性があります。`--export-keywords`と`keyword_overrides_file`で調整してください。
+ヒット0件のキーワードは、実際の番組名と一致していない可能性があります。[`keyword_overrides`](#keyword_overrides)で調整してください。
 
 **EDCBのEPGは通常8日程度先までしか保持しません。** クールの開始前に実行すると新番組がまだEPGに存在せず、すべて0件になります。放送開始後に実行してください。既存予約については、その予約に保存されている検索条件をそのまま使って照合します。
 

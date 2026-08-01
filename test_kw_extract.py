@@ -1,6 +1,6 @@
 import unittest
 
-from main import extract_keyword
+from main import DEFAULT_KEYWORD_RULES, extract_keyword
 
 
 class ExtractKeywordTest(unittest.TestCase):
@@ -157,6 +157,104 @@ class ExtractKeywordTest(unittest.TestCase):
             extract_keyword(title),
             "信じていた仲間達にダンジョン奥地で殺されかけたがギフト 無限ガチャ",
         )
+
+
+class KeywordRulesTest(unittest.TestCase):
+    """[keyword_rules] でルールグループを個別に無効化できることを確認する。"""
+
+    def rules(self, **disabled: bool | int) -> dict:
+        rules = dict(DEFAULT_KEYWORD_RULES)
+        rules.update(disabled)
+        return rules
+
+    def test_既定ではすべてのルールが有効(self) -> None:
+        self.assertTrue(
+            all(
+                value
+                for name, value in DEFAULT_KEYWORD_RULES.items()
+                if name != "max_length"
+            )
+        )
+        # rules を省略した場合も既定と同じ結果になること
+        title = "地縛少年花子くん2 後編"
+        self.assertEqual(
+            extract_keyword(title), extract_keyword(title, DEFAULT_KEYWORD_RULES)
+        )
+
+    def test_未指定のルールは有効として扱う(self) -> None:
+        # 部分的な辞書を渡しても、書かれていないルールは有効なまま動く
+        self.assertEqual(
+            extract_keyword("地縛少年花子くん2 後編", {"symbols": False}),
+            "地縛少年花子くん",
+        )
+
+    def test_series_numberを無効にすると続編番号が残る(self) -> None:
+        self.assertEqual(
+            extract_keyword("地縛少年花子くん2 後編", self.rules(series_number=False)),
+            "地縛少年花子くん2",
+        )
+
+    def test_episode_numberを無効にすると話数が残る(self) -> None:
+        self.assertEqual(
+            extract_keyword(
+                "Fate/strange Fake 第1話「英霊事件」", self.rules(episode_number=False)
+            ),
+            "Fate/strange Fake 第1話 英霊事件",
+        )
+
+    def test_subtitleを無効にすると末尾サブタイトルが残る(self) -> None:
+        self.assertEqual(
+            extract_keyword(
+                "新幹線変形ロボ シンカリオン＜特別ダイヤ版＞", self.rules(subtitle=False)
+            ),
+            "新幹線変形ロボ シンカリオン<特別ダイヤ版>",
+        )
+
+    def test_long_descriptionを無効にすると説明文が残る(self) -> None:
+        title = "才女のお世話 高嶺の花だらけな名門校で、学園一のお嬢様のお世話係になりました"
+
+        self.assertEqual(
+            extract_keyword(title, self.rules(long_description=False)), title
+        )
+
+    def test_symbolsを無効にすると装飾記号が残る(self) -> None:
+        self.assertEqual(
+            extract_keyword("銀河特急 ミルキー☆サブウェイ", self.rules(symbols=False)),
+            "銀河特急 ミルキー☆サブウェイ",
+        )
+
+    def test_bracketsを無効にすると括弧が残る(self) -> None:
+        self.assertEqual(
+            extract_keyword("【推しの子】", self.rules(brackets=False)), "【推しの子】"
+        )
+
+    def test_short_blocksを無効にすると短い断片が残る(self) -> None:
+        self.assertEqual(
+            extract_keyword(
+                "女神「異世界転生何になりたいですか」俺「勇者の肋骨で」",
+                self.rules(short_blocks=False),
+            ),
+            "女神 異世界転生何になりたいですか 俺 勇者の肋骨で",
+        )
+
+    def test_max_lengthに0を指定すると切り詰めない(self) -> None:
+        title = (
+            "信じていた仲間達にダンジョン奥地で殺されかけたがギフト『無限ガチャ』で"
+            "レベル9999の仲間達を手に入れて元パーティーメンバーと世界に復讐＆"
+            "『ざまぁ！』します！"
+        )
+
+        keyword = extract_keyword(title, self.rules(max_length=0))
+
+        self.assertGreater(len(keyword), 50)
+        self.assertTrue(keyword.startswith("信じていた仲間達に"))
+
+    def test_max_lengthを縮めるとその長さで切り詰める(self) -> None:
+        keyword = extract_keyword(
+            "るろうに剣心 -明治剣客浪漫譚- 京都動乱", self.rules(max_length=10)
+        )
+
+        self.assertEqual(keyword, "るろうに剣心")
 
 
 if __name__ == "__main__":

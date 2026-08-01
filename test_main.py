@@ -71,6 +71,76 @@ class ConfigValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "Annictトークン"):
             validate_config(config)
 
+    def test_未知の簡略化ルールを拒否する(self) -> None:
+        config = valid_config()
+        config["keyword_rules"] = {"symbols": False, "no_such_rule": True}
+
+        with self.assertRaisesRegex(ConfigError, "no_such_rule"):
+            validate_config(config)
+
+    def test_簡略化ルールは真偽値に限定する(self) -> None:
+        config = valid_config()
+        config["keyword_rules"] = {"symbols": "false"}
+
+        with self.assertRaisesRegex(ConfigError, "keyword_rules.symbols"):
+            validate_config(config)
+
+    def test_上限文字数は0以上の整数に限定する(self) -> None:
+        config = valid_config()
+        config["keyword_rules"] = {"max_length": -1}
+
+        with self.assertRaisesRegex(ConfigError, "max_length"):
+            validate_config(config)
+
+    def test_未指定のルールは既定値で補われる(self) -> None:
+        config = valid_config()
+        config["keyword_rules"] = {"symbols": False}
+
+        rules = app.resolve_keyword_rules(validate_config(config))
+
+        self.assertFalse(rules["symbols"])
+        self.assertTrue(rules["brackets"])
+        self.assertEqual(rules["max_length"], app.DEFAULT_KEYWORD_RULES["max_length"])
+
+    def test_ルール未指定時はすべて有効になる(self) -> None:
+        rules = app.resolve_keyword_rules(validate_config(valid_config()))
+
+        self.assertEqual(rules, app.DEFAULT_KEYWORD_RULES)
+
+
+class KeywordRulesWiringTest(unittest.TestCase):
+    """設定ファイルの指定が実際の抽出まで届くことを確認する。"""
+
+    def run_main(self, config: dict, argv: list[str], title: str) -> str:
+        with patch("main.load_config", return_value=config), patch(
+            "main.AnnictClient"
+        ) as annict_class, patch("main.EDCBClient") as edcb_class:
+            annict_class.return_value.get_tv_works.return_value = [{"title": title}]
+            stub_edcb(edcb_class.return_value)
+            output = io.StringIO()
+            with patch("sys.argv", ["main.py", "--year", "2026", "--season", "summer", *argv]):
+                with redirect_stdout(output):
+                    app.main()
+        return output.getvalue()
+
+    def test_無効化したルールが抽出へ反映される(self) -> None:
+        config = valid_config()
+        config["keyword_rules"] = {"series_number": False}
+
+        displayed = self.run_main(config, [], "地縛少年花子くん2 後編")
+
+        self.assertIn("無効化した簡略化ルール: series_number", displayed)
+        self.assertIn('"地縛少年花子くん2"', displayed)
+
+    def test_上書き指定が抽出より優先される(self) -> None:
+        config = valid_config()
+        config["keyword_overrides"] = {"地縛少年花子くん2 後編": "花子くん"}
+
+        displayed = self.run_main(config, [], "地縛少年花子くん2 後編")
+
+        self.assertIn('"花子くん"', displayed)
+        self.assertNotIn('"地縛少年花子くん"', displayed)
+
 
 class MainSafetyTest(unittest.TestCase):
     @patch("main.load_config")

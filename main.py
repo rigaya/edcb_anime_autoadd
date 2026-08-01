@@ -641,58 +641,72 @@ class EDCBClient:
         if err:
             raise RuntimeError(f"EDCB SetAutoAdd({operation}) エラー: {err}")
 
-# 揺れやすいサフィックスのパターン（各パスで順に適用、変化がなくなるまで繰り返す）
-_VOLATILE_PATTERNS: list[str] = [
-    # シーズン・クール表記
-    r"\s*第[0-9０-９一二三四五六七八九十百千万]+期$",
-    r"\s*第[0-9０-９一二三四五六七八九十百千万]+クール$",
-    # 3期 / 十七期 など（「第」なし）。「第2期」は上のパターンに任せる
-    r"\s*(?<!第)[0-9０-９一二三四五六七八九十百千万]+[期目]$",
-    r"\s*[0-9]+(st|nd|rd|th)\s+[Ss]eason\s+.+$",       # 4th season 奪還編 など（後続あり）
-    r"\s*[0-9]+(st|nd|rd|th)\s*[Ss]eason$",             # 2nd Season（末尾のみ）
-    r"\s+[0-9]+(st|nd|rd|th)\s.*$",                      # 2nd STAGE など（序数以降すべて）
-    r"\s+[0-9]+(st|nd|rd|th)$",                          # 末尾の序数 "2nd" 単体（スペース必須）
-    r"\s*[Ss](eason|EASON)\s*[IVXivx]*[0-9]*[IVXivx]*$",
-    r"\s*第[0-9０-９一二三四五六七八九十百千万]*シーズン$",  # 第2シーズン
-    r"\s*シーズン[0-9０-９]*$",                           # シーズン2
-    r"\s*第[0-9０-９一二三四五六七八九十百千万]+シリーズ$",  # 第6シリーズ
-    r"\s*[Tt]he\s+\S+\s+[Ss]eason$",
-    r"\s*[Pp]art\s*[0-9IVXivx]+$",
-    r"\s+[Aa]ct\.?\s*[0-9IVXivx]+$",                     # Act.2 / Act II
-    # 話数表記（EPGでは各話ごとに別のサブタイトルが付くため、以降はまとめて捨てる）
-    r"\s*第[0-9０-９一二三四五六七八九十百千万]+話.*$",
-    # 囲みサブタイトル
-    r"\s*[〜~].+[〜~]$",                                  # ～arc名～ / NFKC後の ~arc名~
-    r"\s*<[^>]+>$",                                       # ＜再編集版＞（NFKC後の半角<>）
-    # その他サフィックス
-    r"\s+[：:].+$",   # "タイトル ：サブタイ" （スペース必須 → "Re:ゼロ"等は除外）
-    r"\s*（[^）]+）$",  # 末尾の全角括弧
-    r"\s*\([^)]+\)$",  # 末尾の半角括弧
-]
+# 揺れやすいサフィックスのパターン（各パスで順に適用、変化がなくなるまで繰り返す）。
+# ルールグループごとにまとめてあり、config の [keyword_rules] で個別に無効化できる。
+# 辞書とリストの並び順がそのまま適用順になるため、順序を変えると結果が変わる
+_SUFFIX_PATTERNS: dict[str, list[str]] = {
+    "series_number": [
+        # シーズン・クール表記
+        r"\s*第[0-9０-９一二三四五六七八九十百千万]+期$",
+        r"\s*第[0-9０-９一二三四五六七八九十百千万]+クール$",
+        # 3期 / 十七期 など（「第」なし）。「第2期」は上のパターンに任せる
+        r"\s*(?<!第)[0-9０-９一二三四五六七八九十百千万]+[期目]$",
+        r"\s*[0-9]+(st|nd|rd|th)\s+[Ss]eason\s+.+$",       # 4th season 奪還編 など（後続あり）
+        r"\s*[0-9]+(st|nd|rd|th)\s*[Ss]eason$",             # 2nd Season（末尾のみ）
+        r"\s+[0-9]+(st|nd|rd|th)\s.*$",                      # 2nd STAGE など（序数以降すべて）
+        r"\s+[0-9]+(st|nd|rd|th)$",                          # 末尾の序数 "2nd" 単体（スペース必須）
+        r"\s*[Ss](eason|EASON)\s*[IVXivx]*[0-9]*[IVXivx]*$",
+        r"\s*第[0-9０-９一二三四五六七八九十百千万]*シーズン$",  # 第2シーズン
+        r"\s*シーズン[0-9０-９]*$",                           # シーズン2
+        r"\s*第[0-9０-９一二三四五六七八九十百千万]+シリーズ$",  # 第6シリーズ
+        r"\s*[Tt]he\s+\S+\s+[Ss]eason$",
+        r"\s*[Pp]art\s*[0-9IVXivx]+$",
+        r"\s+[Aa]ct\.?\s*[0-9IVXivx]+$",                     # Act.2 / Act II
+    ],
+    "episode_number": [
+        # 話数表記（EPGでは各話ごとに別のサブタイトルが付くため、以降はまとめて捨てる）
+        r"\s*第[0-9０-９一二三四五六七八九十百千万]+話.*$",
+    ],
+    "subtitle": [
+        # 囲みサブタイトル
+        r"\s*[〜~].+[〜~]$",                                  # ～arc名～ / NFKC後の ~arc名~
+        r"\s*<[^>]+>$",                                       # ＜再編集版＞（NFKC後の半角<>）
+        # その他サフィックス
+        r"\s+[：:].+$",   # "タイトル ：サブタイ" （スペース必須 → "Re:ゼロ"等は除外）
+        r"\s*（[^）]+）$",  # 末尾の全角括弧
+        r"\s*\([^)]+\)$",  # 末尾の半角括弧
+    ],
+}
 
-# 日本語タイトル末尾の揺れやすい表記（VOLATILE同様、安定するまで繰り返し適用される）
-_JAPANESE_SUFFIX_PATTERNS: list[str] = [
-    # (a) 末尾の英語サブタイトル。英数字の途中から削って中途半端な語を残さないよう、
-    #     英数字以外（＝日本語や境界）の直後に始まる英単語の並びだけをまとめて削る
-    #     例: "進撃の巨人 The Final Season" → "進撃の巨人"
-    #         "ざつ旅 -That's Journey-" → "ざつ旅 That's Journey"（Journeyだけ削らない）
-    r"(?<![0-9A-Za-z-])(?:\s+[A-Za-z][A-Za-z0-9'.\-]*)+$",
-    # (b) 末尾のローマ数字（II, III, IV, VI ... / スペースあり・なし両方）
-    #     1文字のI・V・Xは、直前にスペースがある場合のみ続編表記とみなす
-    #     例: "幼女戦記II" → "幼女戦記"、"デート・ア・ライブ V" → "デート・ア・ライブ"
-    r"(\s*[IVXivx]{2,}|\s+[IVX])$",
-    # (c) 末尾の1桁の数字（2, 3 など単独の続編番号）
-    #     2桁以上はタイトルの一部とみなして残す。続編が10期以上になる作品は
-    #     「第10期」のような表記になり、上のサフィックスパターンで処理される
-    #     例: "乙女ゲー世界はモブに厳しい世界です2" → "乙女ゲー世界はモブに厳しい世界です"
-    #         "機動戦士ガンダム00" → そのまま（00はタイトルの一部）
-    r"\s*(?<![0-9])[0-9]$",
-    # (d) 末尾の「〜編」サブタイトル
-    #     EPG側の区切り文字（全角/半角スペース）の違いで一致しなくなるため、
-    #     シリーズで共通する部分だけを残す
-    #     例: "東京リベンジャーズ 天竺編" → "東京リベンジャーズ"
-    r"\s+\S{1,10}編$",
-]
+# 日本語タイトル末尾の揺れやすい表記（_SUFFIX_PATTERNS同様、安定するまで繰り返し適用される）
+_JAPANESE_SUFFIX_PATTERNS: dict[str, list[str]] = {
+    "english_subtitle": [
+        # 末尾の英語サブタイトル。英数字の途中から削って中途半端な語を残さないよう、
+        # 英数字以外（＝日本語や境界）の直後に始まる英単語の並びだけをまとめて削る
+        # 例: "進撃の巨人 The Final Season" → "進撃の巨人"
+        #     "ざつ旅 -That's Journey-" → "ざつ旅 That's Journey"（Journeyだけ削らない）
+        r"(?<![0-9A-Za-z-])(?:\s+[A-Za-z][A-Za-z0-9'.\-]*)+$",
+    ],
+    "series_number": [
+        # 末尾のローマ数字（II, III, IV, VI ... / スペースあり・なし両方）
+        # 1文字のI・V・Xは、直前にスペースがある場合のみ続編表記とみなす
+        # 例: "幼女戦記II" → "幼女戦記"、"デート・ア・ライブ V" → "デート・ア・ライブ"
+        r"(\s*[IVXivx]{2,}|\s+[IVX])$",
+        # 末尾の1桁の数字（2, 3 など単独の続編番号）
+        # 2桁以上はタイトルの一部とみなして残す。続編が10期以上になる作品は
+        # 「第10期」のような表記になり、上のサフィックスパターンで処理される
+        # 例: "乙女ゲー世界はモブに厳しい世界です2" → "乙女ゲー世界はモブに厳しい世界です"
+        #     "機動戦士ガンダム00" → そのまま（00はタイトルの一部）
+        r"\s*(?<![0-9])[0-9]$",
+    ],
+    "subtitle": [
+        # 末尾の「〜編」サブタイトル
+        # EPG側の区切り文字（全角/半角スペース）の違いで一致しなくなるため、
+        # シリーズで共通する部分だけを残す
+        # 例: "東京リベンジャーズ 天竺編" → "東京リベンジャーズ"
+        r"\s+\S{1,10}編$",
+    ],
+}
 
 _HAS_JAPANESE = re.compile(r"[ぁ-んァ-ン一-鿿]")
 # NFKCで「…」は「...」へ、「＆」は「&」へ潰れる。どちらも語の区切りとして扱う
@@ -725,6 +739,32 @@ _MAX_KEYWORD_LENGTH = 50
 # これ未満のキーワード（およびブロック）は情報量が乏しく、別作品を巻き込む
 _MIN_KEYWORD_LENGTH = 3
 
+# 簡略化ルールのグループと説明。config の [keyword_rules] で個別にオンオフする。
+# max_length のみ整数（0を指定すると切り詰めない）で、他は真偽値
+KEYWORD_RULE_DESCRIPTIONS: dict[str, str] = {
+    "series_number": "続編番号（第2期 / 2nd Season / Ⅴ / 末尾の 2 / Part 2 / Act.2 など）",
+    "episode_number": "話数以降（第1話「…」など）",
+    "subtitle": "サブタイトル（～…～ / ＜再編集版＞ / ：以降 / 末尾の括弧 / 〇〇編）",
+    "english_subtitle": "末尾の英語サブタイトル（The Final Season など）",
+    "long_description": "末尾の長い説明文（ラノベ風の長いタイトル）",
+    "symbols": "装飾記号を空白へ置換（☆ ♪ & … -…- など）",
+    "brackets": "括弧を空白へ置換（「」『』【】() など）",
+    "short_blocks": "短すぎる断片の除去（括弧を空白にした結果2文字以下になるもの）",
+    "max_length": "キーワードの上限文字数（0で無制限）",
+}
+
+DEFAULT_KEYWORD_RULES: dict[str, bool | int] = {
+    "series_number": True,
+    "episode_number": True,
+    "subtitle": True,
+    "english_subtitle": True,
+    "long_description": True,
+    "symbols": True,
+    "brackets": True,
+    "short_blocks": True,
+    "max_length": _MAX_KEYWORD_LENGTH,
+}
+
 
 def normalize(title: str) -> str:
     """比較用の正規化（大文字小文字・全半角・空白を統一）"""
@@ -733,7 +773,7 @@ def normalize(title: str) -> str:
     return title
 
 
-def extract_keyword(title: str) -> str:
+def extract_keyword(title: str, rules: dict | None = None) -> str:
     """
     放送タイトルから登録キーワードを抽出する。
 
@@ -744,38 +784,63 @@ def extract_keyword(title: str) -> str:
       4. 中身が短い括弧以降の除去
       5. 短いブロックの除去
       6. 長すぎるキーワードの切り詰め
+
+    Args:
+        rules: 有効にするルールグループ。省略時は DEFAULT_KEYWORD_RULES。
+               詳細は KEYWORD_RULE_DESCRIPTIONS を参照。
     """
-    result = _preprocess(title)
+    rules = DEFAULT_KEYWORD_RULES if rules is None else rules
+    suffix_patterns = _enabled_patterns(_SUFFIX_PATTERNS, rules)
+    japanese_patterns = _enabled_patterns(_JAPANESE_SUFFIX_PATTERNS, rules)
+
+    result = _preprocess(title, rules)
 
     # サフィックス除去は互いに新しい末尾を作るため、安定するまで繰り返す
     # 例: "地縛少年花子くん2 後編" → (編) → "地縛少年花子くん2" → (1桁) → "地縛少年花子くん"
     prev = None
     while result != prev:
         prev = result
-        result = _strip_suffixes(result, _VOLATILE_PATTERNS)
+        result = _strip_suffixes(result, suffix_patterns)
         if _HAS_JAPANESE.search(result):
-            result = _strip_suffixes(result, _JAPANESE_SUFFIX_PATTERNS)
-            result = _strip_long_description(result)
+            result = _strip_suffixes(result, japanese_patterns)
+            if rules.get("long_description", True):
+                result = _strip_long_description(result)
         # 削った結果、末尾に境界が現れるとパターンの $ が届かなくなるため剥がす
         result = result.strip().strip(_MARKS)
 
-    result = _mark_brackets(result)
-    result = _drop_short_bracket_tail(result)
-    result = _drop_short_blocks(result)
-    return _shorten(_finalize_keyword(result))
+    if rules.get("brackets", True):
+        result = _mark_brackets(result)
+    if rules.get("short_blocks", True):
+        result = _drop_short_bracket_tail(result)
+        result = _drop_short_blocks(result)
+    max_length = rules.get("max_length", _MAX_KEYWORD_LENGTH)
+    return _shorten(_finalize_keyword(result), int(max_length or 0))
 
 
-def _preprocess(title: str) -> str:
+def _enabled_patterns(groups: dict[str, list[str]], rules: dict) -> list[str]:
+    """有効なルールグループのパターンを、定義順のまま平坦化する。"""
+    patterns: list[str] = []
+    for name, items in groups.items():
+        if rules.get(name, True):
+            patterns.extend(items)
+    return patterns
+
+
+def _preprocess(title: str, rules: dict) -> str:
     """NFKC正規化し、装飾記号と装飾括弧を境界へ置き換える。"""
-    result = _ROMAN_NUMERAL_CHAR.sub("", title)
-    if len(result.strip()) < _MIN_KEYWORD_LENGTH:
-        result = title
+    result = title
+    if rules.get("series_number", True):
+        result = _ROMAN_NUMERAL_CHAR.sub("", result)
+        if len(result.strip()) < _MIN_KEYWORD_LENGTH:
+            result = title
 
     result = unicodedata.normalize("NFKC", result)
-    result = _DECORATION_SYMBOL.sub(_SEP_MARK, result)
-    result = _INLINE_DASH.sub(f"{_SEP_MARK}\\1{_SEP_MARK}", result)
-    result = _DECORATIVE_BRACKET_OPEN.sub(_OPEN_MARK, result)
-    result = _DECORATIVE_BRACKET_CLOSE.sub(_CLOSE_MARK, result)
+    if rules.get("symbols", True):
+        result = _DECORATION_SYMBOL.sub(_SEP_MARK, result)
+        result = _INLINE_DASH.sub(f"{_SEP_MARK}\\1{_SEP_MARK}", result)
+    if rules.get("brackets", True):
+        result = _DECORATIVE_BRACKET_OPEN.sub(_OPEN_MARK, result)
+        result = _DECORATIVE_BRACKET_CLOSE.sub(_CLOSE_MARK, result)
     result = _WHITESPACE.sub(" ", result).strip()
     return result.strip(_MARKS)
 
@@ -856,14 +921,14 @@ def _drop_short_blocks(keyword: str) -> str:
     return _SEP_MARK.join(kept) if kept else keyword
 
 
-def _shorten(keyword: str) -> str:
-    """長すぎるキーワードを、語の区切りで上限以内に切り詰める。"""
-    if len(keyword) <= _MAX_KEYWORD_LENGTH:
+def _shorten(keyword: str, max_length: int) -> str:
+    """長すぎるキーワードを、語の区切りで上限以内に切り詰める。0なら切り詰めない。"""
+    if max_length <= 0 or len(keyword) <= max_length:
         return keyword
     tokens = keyword.split(" ")
     shortened = tokens[0]
     for token in tokens[1:]:
-        if len(shortened) + 1 + len(token) > _MAX_KEYWORD_LENGTH:
+        if len(shortened) + 1 + len(token) > max_length:
             break
         shortened = f"{shortened} {token}"
     return shortened if len(shortened) >= _MIN_KEYWORD_LENGTH else keyword
@@ -928,6 +993,13 @@ def load_config(path: str) -> object:
         return tomllib.load(f)
 
 
+def resolve_keyword_rules(config: dict) -> dict[str, bool | int]:
+    """既定のルールへ設定ファイルの指定を重ねる（未指定の項目は既定のまま）。"""
+    rules = dict(DEFAULT_KEYWORD_RULES)
+    rules.update(config.get("keyword_rules") or {})
+    return rules
+
+
 def validate_config(value: object) -> dict:
     """設定値を検証し、利用可能な辞書として返す。"""
     if not isinstance(value, dict):
@@ -989,6 +1061,26 @@ def validate_config(value: object) -> dict:
         raise ConfigError(
             "keyword_overrides は空でないタイトルとキーワードのマッピングで指定してください"
         )
+
+    rules = config.get("keyword_rules", {})
+    if not isinstance(rules, dict):
+        raise ConfigError("keyword_rules はマッピングで指定してください")
+    unknown_rules = set(rules) - set(DEFAULT_KEYWORD_RULES)
+    if unknown_rules:
+        raise ConfigError(
+            "keyword_rules に未対応の項目があります: "
+            + ", ".join(sorted(unknown_rules))
+            + " / 指定できるのは: "
+            + ", ".join(DEFAULT_KEYWORD_RULES)
+        )
+    for name, value in rules.items():
+        if name == "max_length":
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ConfigError(
+                    "keyword_rules.max_length は0以上の整数で指定してください"
+                )
+        elif not isinstance(value, bool):
+            raise ConfigError(f"keyword_rules.{name} は true / false で指定してください")
 
     for name in ("exclude_titles", "exclude_service_names"):
         items = config.get(name, [])
@@ -1124,7 +1216,17 @@ def main() -> None:
     edcb = EDCBClient(config["edcb"]["host"], config["edcb"]["port"])
     edcb_label = f"{config['edcb']['host']}:{config['edcb']['port']}"
 
-    keyword_overrides: dict[str, str] = config.get("keyword_overrides") or {}
+    keyword_overrides: dict[str, str] = dict(config.get("keyword_overrides") or {})
+
+    keyword_rules = resolve_keyword_rules(config)
+    disabled_rules = [
+        name
+        for name, value in keyword_rules.items()
+        if name != "max_length" and not value
+    ]
+    if disabled_rules:
+        print(f"[設定] 無効化した簡略化ルール: {', '.join(disabled_rules)}")
+
     exclude_titles: list[str] = config.get("exclude_titles") or []
     exclude_service_names: list[str] = config.get("exclude_service_names") or []
     network_types = set(
@@ -1254,7 +1356,7 @@ def main() -> None:
             continue
 
         keyword = keyword_overrides.get(annict_title) or extract_keyword(
-            annict_title
+            annict_title, keyword_rules
         )
         if not keyword.strip():
             invalid_keywords.append(annict_title)
@@ -1323,7 +1425,7 @@ def main() -> None:
         for annict_title, kw, owner in skip_collision:
             print(f'  {annict_title}  →  "{kw}"  (先行: {owner})')
         print("  → 重複登録を避けるため、先行作品の1件にまとめます。")
-        print("  → 分けたい場合は keyword_overrides でキーワードを指定してください。")
+        print("  → 分けたい場合は config.toml の [keyword_overrides] で指定してください。")
 
     if skip_duplicate:
         print(f"\n【スキップ: 重複（サービス変更なし）】 {len(skip_duplicate)}件")
