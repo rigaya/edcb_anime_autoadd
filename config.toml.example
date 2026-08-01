@@ -1,9 +1,16 @@
 annict_token = "YOUR_ANNICT_TOKEN"
+
+# 登録しない作品。Annictのタイトルへの部分一致で判定する。
+# 例: exclude_titles = ["劇場版", "総集編"]
 exclude_titles = []
+
+# 対象外にする局。EDCBのサービス名への部分一致で判定する。
+# サービス名は全角のことが多いので注意（実行時に対象サービス一覧が表示される）。
+# 例: exclude_service_names = ["ＷＯＷＯＷ", "放送大学", "ショップ"]
 exclude_service_names = []
 
 [edcb]
-host = "192.168.0.1"
+host = "127.0.0.1"
 port = 5510
 
 [recording]
@@ -11,10 +18,9 @@ port = 5510
 # 未指定なら既定のプリセット（「デフォルト」/ ID 0）を使う。
 # 名前は http://<EDCBのホスト>:5510/api/EnumRecPreset で確認できる。
 # preset_name = "アニメ"
-# preset_id = 1   # 名前ではなくIDで指定する場合（IDは並べ替えでずれる）
 
 [services]
-networks = ["terrestrial", "bs"]
+networks = ["terrestrial", "bs", "cs"]
 
 # タイトル簡略化ルールのオンオフ。すべて既定で有効なので、
 # 切りたいものだけ false を書けばよい
@@ -27,7 +33,7 @@ networks = ["terrestrial", "bs"]
 # symbols = false          # 装飾記号を空白へ置換（☆ ♪ & … -…- など）
 # brackets = false         # 括弧を空白へ置換（「」『』【】() など）
 # short_blocks = false     # 短すぎる断片の除去（括弧を空白にした結果2文字以下になるもの）
-# max_length = 50         # キーワードの上限文字数（0で無制限）
+# max_length = 50          # キーワードの上限文字数（0で無制限）
 
 # 自動抽出したキーワードが気に入らない場合、ここで直接指定する。
 # 左がAnnictのタイトル（ドライラン結果に表示されるもの）、右がEDCBへ登録するキーワード。
@@ -35,4 +41,3 @@ networks = ["terrestrial", "bs"]
 [keyword_overrides]
 # "進撃の巨人 The Final Season" = "進撃の巨人"
 # "機動戦士Gundam GQuuuuuuX" = "GQuuuuuuX"
-# "ぼっち・ざ・ろっく！" = "ぼっち ろっく"
