@@ -54,6 +54,45 @@ http://<EDCBのホスト>:5510/api/EnumRecPreset
 
 設定ファイルは `config.toml.example` をコピーして、`config.toml`を編集ください。
 
+
+## 使い方
+
+### 設定ファイル`config.toml`を編集
+
+設定ファイルは `config.toml.example` をコピーして、`config.toml`にして編集してください。設定の詳細については[設定](#設定)で後述します。
+
+### 対象クールを自動判定してまずは確認
+
+一度実行して、どういう登録を行おうとしているか確認します。(ここでは登録や更新は行いません。)
+
+```bash
+python edcb_anime_autoadd.py
+```
+
+実行日の約2週間後から、冬・春・夏・秋のいずれかを自動判定します。対象クールを指定する場合を指定する場合は、`--year`と`--season`を指定します。
+
+```bash
+python edcb_anime_autoadd.py --year 2026 --season summer
+```
+
+`--season`には`winter`、`spring`、`summer`、`autumn`のいずれかを指定してください。
+
+### EDCBへ反映
+
+```bash
+python edcb_anime_autoadd.py --execute
+```
+
+対象内容を表示したあと、確認プロンプトへ`y`を入力した場合だけ登録・更新します。最初は必ず`--execute`なしで実行し、次を確認してください。
+
+- 対象クールと作品
+- 抽出された登録キーワード
+- 対象サービスと除外サービス
+- 使用する録画プリセット
+- 新規登録と既存予約更新の件数
+- 既存予約へ追加されるサービス
+
+
 ## 設定
 
 詳細な例は[`config.toml.example`](config.toml.example)を参照してください。
@@ -97,17 +136,6 @@ preset_name = "アニメ"
 ```
 
 既存予約を更新するときはこのプリセットを適用せず、その予約が持つ録画設定を保持します。
-
-### `recording.preset_id`
-
-プリセットを名前ではなくIDで指定します。`preset_name`との併用はエラーになります。
-
-```toml
-[recording]
-preset_id = 1
-```
-
-**IDはプリセットを追加・削除すると振り直されるため、通常は`preset_name`を使ってください。** 既定のプリセットは常にID`0`です。
 
 ### `services.networks`
 
@@ -155,8 +183,6 @@ max_length = 0            # 文字数で切り詰めない
 | `short_blocks` | `true` | 短すぎる断片を除去 | `女神「異世界転生何になりたいですか」俺「勇者の肋骨で」` → `異世界転生何になりたいですか 勇者の肋骨で` |
 | `max_length` | `30` | この文字数を超えたら切り詰め（`0`で無制限） | |
 
-`max_length`は語の区切り（空白）で切り詰め、区切りが無くて収まらない場合は語の途中でも切ります。既定を`30`にしているのは、EDCBが番組名だけを対象にAND検索するためです。EPGの番組名には作品名のほかに話数、サブタイトル、`【新】`などが同居するので、作品名に使える文字数はさらに少なくなります。番組名に載りきらない長さのキーワードは、どのみちどの番組にも一致しません。
-
 `series_number`が対象にするのは`第2期`、`第2クール`、`3期`、`2nd Season`、`2nd STAGE`、`第6シリーズ`、`Part 2`、`Act.2`、`Ⅴ`、末尾の1桁の数字などです。
 
 `subtitle`が対象にするのは`～〇〇編～`、`＜再編集版＞`、`：`以降、末尾の括弧書き、`〇〇編`です。
@@ -178,7 +204,7 @@ max_length = 0            # 文字数で切り詰めない
 # 1. まず決定したキーワードを確認する
 python edcb_anime_autoadd.py
 
-# 2. 気に入らないものを config.toml の [keyword_overrides] へ書き、再度確認
+# 2. 変更したいものを config.toml の [keyword_overrides] へ書き、再度確認
 python edcb_anime_autoadd.py
 
 # 3. 問題なければ反映
@@ -193,38 +219,7 @@ python edcb_anime_autoadd.py --execute
 exclude_titles = ["ワンピース"]
 ```
 
-## 使い方
-
-### 対象クールを自動判定して確認
-
-```bash
-python edcb_anime_autoadd.py
-```
-
-実行日の約2週間後から、冬・春・夏・秋のいずれかを判定します。登録や更新は行いません。
-
-### 対象クールを指定する場合
-
-```bash
-python edcb_anime_autoadd.py --year 2026 --season summer
-```
-
-`--year`と`--season`は同時に指定してください。`--season`には`winter`、`spring`、`summer`、`autumn`のいずれかを指定してください。
-
-### EDCBへ反映
-
-```bash
-python edcb_anime_autoadd.py --execute
-```
-
-対象内容を表示したあと、確認プロンプトへ`y`を入力した場合だけ登録・更新します。最初は必ず`--execute`なしで実行し、次を確認してください。
-
-- 対象クールと作品
-- 抽出された登録キーワード
-- 対象サービスと除外サービス
-- 使用する録画プリセット
-- 新規登録と既存予約更新の件数
-- 既存予約へ追加されるサービス
+### 設定ファイルを複数使用する場合
 
 別の設定ファイルを使う場合は`--config`で指定できます。
 
