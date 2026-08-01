@@ -1262,20 +1262,22 @@ def main() -> None:
         choices=["spring", "summer", "autumn", "winter"],
         help="クール",
     )
-    parser.add_argument(
-        "--execute",
+    # 登録しないモード。通常実行は一覧を出したうえで確認を取ってから登録する
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--dry-run",
         action="store_true",
-        help="実際にEDCBへ登録する（省略時はドライラン）",
+        help="EDCBへ登録せず、登録内容の一覧だけ表示する",
     )
-    parser.add_argument(
+    mode.add_argument(
         "--verify",
         action="store_true",
-        help="登録せず、各キーワードがEPGで何件ヒットするか照合する",
+        help="EDCBへ登録せず、各キーワードがEPGで何件ヒットするか照合する",
     )
     parser.add_argument(
         "--yes",
         action="store_true",
-        help="確認プロンプトを省略する（--execute と併用、無人実行向け）",
+        help="確認プロンプトを省略してそのまま登録する（無人実行向け）",
     )
     parser.add_argument(
         "--config",
@@ -1288,17 +1290,16 @@ def main() -> None:
         parser.error("--year と --season は同時に指定してください")
     if args.year is not None and args.year < 1900:
         parser.error("--year は1900以上で指定してください")
-    if args.yes and not args.execute:
-        parser.error("--yes は --execute と同時に指定してください")
-    if args.verify and args.execute:
-        parser.error("--verify と --execute は同時に指定できません")
+    if args.yes and (args.dry_run or args.verify):
+        parser.error(
+            "--yes は登録しないモード（--dry-run / --verify）とは同時に指定できません"
+        )
 
     try:
         config = validate_config(load_config(args.config))
     except (OSError, tomllib.TOMLDecodeError, ConfigError) as exc:
         print(f"[ERROR] 設定ファイルを読み込めません: {exc}", file=sys.stderr)
         sys.exit(2)
-    dry_run = not args.execute
 
     # --- クール確定 ---
     if args.year and args.season:
@@ -1558,23 +1559,28 @@ def main() -> None:
         return
 
     # ---------------------------------------------------------------- #
-    # 登録実行 or ドライラン終了
+    # 登録実行
     # ---------------------------------------------------------------- #
     if not to_register and not to_update:
         print("\n登録・更新対象がありません。")
         return
 
-    if dry_run:
-        print(f"\n[ドライラン] 実際に登録するには --execute を付けて実行してください。")
+    if args.dry_run:
+        print("\n[--dry-run] 一覧を表示しただけで、EDCBへは登録していません。")
         return
 
     summary = f"{len(to_register)}件を新規登録 / {len(to_update)}件を更新"
     if args.yes:
         print(f"\n{summary}します。（--yes 指定のため確認を省略）")
     else:
-        print(f"\n{summary}します。続行しますか？ [y/N] ", end="", flush=True)
-        if input().strip().lower() != "y":
-            print("キャンセルしました。")
+        print(f"\n{summary}します。登録するなら y を入力してEnter [y/N] ", end="", flush=True)
+        try:
+            answer = input()
+        except EOFError:
+            # 端末が無い環境。無人実行は --yes で明示させたいので登録しない
+            answer = ""
+        if answer.strip().lower() != "y":
+            print("\n登録せずに終了しました。")
             return
 
     ok = 0

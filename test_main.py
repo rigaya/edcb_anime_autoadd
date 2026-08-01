@@ -147,7 +147,11 @@ class KeywordRulesWiringTest(unittest.TestCase):
             annict_class.return_value.get_tv_works.return_value = [{"title": title}]
             stub_edcb(edcb_class.return_value)
             output = io.StringIO()
-            argv = ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer", *argv]
+            argv = [
+                "edcb_anime_autoadd.py",
+                "--year", "2026", "--season", "summer", "--dry-run",
+                *argv,
+            ]
             with patch("sys.argv", argv):
                 with redirect_stdout(output):
                     app.main()
@@ -183,7 +187,10 @@ class RecordingPresetWiringTest(unittest.TestCase):
         ) as edcb_class:
             annict_class.return_value.get_tv_works.return_value = [{"title": "作品"}]
             stub_edcb(edcb_class.return_value)
-            argv = ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer"]
+            argv = [
+                "edcb_anime_autoadd.py",
+                "--year", "2026", "--season", "summer", "--dry-run",
+            ]
             with patch("sys.argv", argv):
                 with redirect_stdout(io.StringIO()):
                     app.main()
@@ -249,7 +256,10 @@ class MainSafetyTest(unittest.TestCase):
         }
 
         output = io.StringIO()
-        with patch("sys.argv", ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer"]):
+        with patch(
+            "sys.argv",
+            ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer", "--dry-run"],
+        ):
             with redirect_stdout(output):
                 app.main()
 
@@ -276,7 +286,10 @@ class KeywordCollisionTest(unittest.TestCase):
         stub_edcb(edcb_class.return_value)
 
         output = io.StringIO()
-        with patch("sys.argv", ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer"]):
+        with patch(
+            "sys.argv",
+            ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer", "--dry-run"],
+        ):
             with redirect_stdout(output):
                 app.main()
 
@@ -284,6 +297,52 @@ class KeywordCollisionTest(unittest.TestCase):
         self.assertIn("【登録予定】 1件", displayed)
         self.assertIn("別作品と同じキーワード】 1件", displayed)
         self.assertIn("(先行: 薬屋のひとりごと 第2期)", displayed)
+
+
+class ConfirmationPromptTest(unittest.TestCase):
+    """通常実行は一覧を出したあと、確認に y と答えたときだけ登録する。"""
+
+    def run_main(self, answer: str | type[BaseException], argv: list[str]) -> Mock:
+        with patch(
+            "edcb_anime_autoadd.load_config", return_value=valid_config()
+        ), patch("edcb_anime_autoadd.AnnictClient") as annict_class, patch(
+            "edcb_anime_autoadd.EDCBClient"
+        ) as edcb_class, patch("builtins.input") as prompt:
+            annict_class.return_value.get_tv_works.return_value = [{"title": "作品名"}]
+            stub_edcb(edcb_class.return_value)
+            if isinstance(answer, str):
+                prompt.return_value = answer
+            else:
+                prompt.side_effect = answer
+            full = [
+                "edcb_anime_autoadd.py",
+                "--year", "2026", "--season", "summer",
+                *argv,
+            ]
+            with patch("sys.argv", full):
+                with redirect_stdout(io.StringIO()):
+                    app.main()
+        return edcb_class.return_value
+
+    def test_yと答えると登録する(self) -> None:
+        for answer in ("y", "Y", " y "):
+            with self.subTest(answer=answer):
+                self.run_main(answer, []).add_keyword.assert_called_once()
+
+    def test_y以外なら登録しない(self) -> None:
+        for answer in ("", "n", "yes", "はい"):
+            with self.subTest(answer=answer):
+                self.run_main(answer, []).add_keyword.assert_not_called()
+
+    def test_端末が無ければ登録しない(self) -> None:
+        # cronなどstdinが閉じた環境。無人実行は --yes で明示させる
+        self.run_main(EOFError, []).add_keyword.assert_not_called()
+
+    def test_dry_runなら確認せず登録もしない(self) -> None:
+        edcb = self.run_main("y", ["--dry-run"])
+
+        edcb.add_keyword.assert_not_called()
+        edcb.update_keyword_services.assert_not_called()
 
 
 class UnattendedExecutionTest(unittest.TestCase):
@@ -304,7 +363,7 @@ class UnattendedExecutionTest(unittest.TestCase):
         stub_edcb(edcb)
 
         argv = [
-            "edcb_anime_autoadd.py", "--year", "2026", "--season", "summer", "--execute", "--yes",
+            "edcb_anime_autoadd.py", "--year", "2026", "--season", "summer", "--yes",
         ]
         with patch("sys.argv", argv):
             with redirect_stdout(io.StringIO()):
@@ -314,13 +373,15 @@ class UnattendedExecutionTest(unittest.TestCase):
         edcb.add_keyword.assert_called_once()
         self.assertEqual(edcb.add_keyword.call_args.args[0], "作品名")
 
-    def test_execute無しのyesを拒否する(self) -> None:
-        with patch("sys.argv", ["edcb_anime_autoadd.py", "--yes"]):
-            with redirect_stderr(io.StringIO()) as err:
-                with self.assertRaises(SystemExit):
-                    app.main()
+    def test_登録しないモードとのyes併用を拒否する(self) -> None:
+        for mode in ("--dry-run", "--verify"):
+            with self.subTest(mode=mode):
+                with patch("sys.argv", ["edcb_anime_autoadd.py", "--yes", mode]):
+                    with redirect_stderr(io.StringIO()) as err:
+                        with self.assertRaises(SystemExit):
+                            app.main()
 
-        self.assertIn("--yes", err.getvalue())
+                self.assertIn("--yes", err.getvalue())
 
 
 class VerifyTest(unittest.TestCase):
@@ -355,8 +416,8 @@ class VerifyTest(unittest.TestCase):
         edcb.add_keyword.assert_not_called()
         edcb.update_keyword_services.assert_not_called()
 
-    def test_verifyとexecuteの併用を拒否する(self) -> None:
-        with patch("sys.argv", ["edcb_anime_autoadd.py", "--verify", "--execute"]):
+    def test_verifyとdry_runの併用を拒否する(self) -> None:
+        with patch("sys.argv", ["edcb_anime_autoadd.py", "--verify", "--dry-run"]):
             with redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(SystemExit):
                     app.main()
@@ -367,7 +428,10 @@ class VerifyTest(unittest.TestCase):
 class ApiErrorTest(unittest.TestCase):
     def _run_and_capture_stderr(self) -> str:
         err = io.StringIO()
-        with patch("sys.argv", ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer"]):
+        with patch(
+            "sys.argv",
+            ["edcb_anime_autoadd.py", "--year", "2026", "--season", "summer", "--dry-run"],
+        ):
             with redirect_stdout(io.StringIO()), redirect_stderr(err):
                 with self.assertRaises(SystemExit) as raised:
                     app.main()
