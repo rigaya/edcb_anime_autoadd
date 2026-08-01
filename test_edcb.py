@@ -170,7 +170,7 @@ class EDCBClientTest(unittest.TestCase):
         """
         post.return_value.text = "<entry><success>更新しました</success></entry>"
         client = EDCBClient("localhost", 5510)
-        client._ctok = "token"
+        client._ctok = {"SetAutoAdd": "token"}
         existing = client.get_existing_auto_adds()["作品名"][0]
 
         client.update_keyword_services(
@@ -195,7 +195,7 @@ class EDCBClientTest(unittest.TestCase):
         </items></entry>
         """
         client = EDCBClient("localhost", 5510)
-        client._ctok = "token"
+        client._ctok = {"SearchEvent": "token"}
 
         total, names = client.search_events(
             "薬屋のひとりごと", [{"key": "4-1-1"}], setting
@@ -225,6 +225,59 @@ class EDCBClientTest(unittest.TestCase):
         entries = EDCBClient("localhost", 5510).get_existing_auto_adds()["作品名"]
 
         self.assertEqual([entry["id"] for entry in entries], [7, 8])
+
+
+class CsrfTokenTest(unittest.TestCase):
+    """CSRFトークンを宛先ごとに正しい発行元から取ることを確認する。"""
+
+    # 実機のEMWUIが埋め込んでいる形。検索ページは宛先別に複数のトークンを持つ
+    SEARCH_HTML = (
+        '<input type="hidden" name="ctok" value="reserve-token">\n'
+        '<input type="hidden" name="ctok" class="ctok" value="page-token">\n'
+        '<input type="hidden" name="ctok" class="ctok" id="custom"'
+        ' value="custom-token" disabled>\n'
+        '<input type="hidden" name="ctok" class="ctok" id="api"'
+        ' value="searchevent-token" disabled>\n'
+    )
+    AUTOADD_HTML = (
+        '<li data-ctok="menu-token">録画後動作</li>\n'
+        '<input type="hidden" name="ctok" value="setautoadd-token">\n'
+    )
+
+    @patch("edcb_anime_autoadd._http_get")
+    def test_宛先ごとに別のページから取得する(self, get: Mock) -> None:
+        pages = {
+            "search.html": self.SEARCH_HTML,
+            "autoaddepginfo.html": self.AUTOADD_HTML,
+        }
+        get.side_effect = lambda url, **kw: Mock(
+            text=next(html for name, html in pages.items() if url.endswith(name))
+        )
+        client = EDCBClient("localhost", 5510)
+
+        # SearchEvent宛は検索ページの id="api"。先に並ぶ他のトークンを拾ってはいけない
+        self.assertEqual(client._get_ctok("SearchEvent"), "searchevent-token")
+        self.assertEqual(client._get_ctok("SetAutoAdd"), "setautoadd-token")
+
+    @patch("edcb_anime_autoadd._http_get")
+    def test_取得済みのトークンは再取得しない(self, get: Mock) -> None:
+        get.return_value = Mock(text=self.SEARCH_HTML)
+        client = EDCBClient("localhost", 5510)
+
+        client._get_ctok("SearchEvent")
+        client._get_ctok("SearchEvent")
+
+        self.assertEqual(get.call_count, 1)
+
+    @patch("edcb_anime_autoadd._http_get")
+    def test_トークンが見つからなければエラーにする(self, get: Mock) -> None:
+        get.return_value = Mock(text="<html>トークンなし</html>")
+        client = EDCBClient("localhost", 5510)
+
+        with self.assertRaises(RuntimeError) as cm:
+            client._get_ctok("SearchEvent")
+
+        self.assertIn("search.html", str(cm.exception))
 
 
 if __name__ == "__main__":

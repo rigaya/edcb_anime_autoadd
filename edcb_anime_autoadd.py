@@ -34,6 +34,11 @@ class _HTTPResponse:
             raise HTTPError("", self.status_code, self.text, {}, None)
 
 
+# urllibの既定User-Agent（Python-urllib/x.y）はAnnict前段のCloudflareに
+# error 1010 で拒否されるため、必ず自前の名前を送る
+_USER_AGENT = "edcb_anime_autoadd/1.0"
+
+
 def _http_request(
     url: str,
     *,
@@ -42,10 +47,11 @@ def _http_request(
     data: bytes | None = None,
     timeout: int,
 ) -> _HTTPResponse:
+    request_headers = {"User-Agent": _USER_AGENT, **(headers or {})}
     request = urllib.request.Request(
         url,
         data=data,
-        headers=headers or {},
+        headers=request_headers,
         method=method,
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -434,25 +440,42 @@ def _build_auto_add_data(
 class EDCBClient:
     def __init__(self, host: str, port: int) -> None:
         self._base = f"http://{host}:{port}"
-        self._ctok: str | None = None
+        self._ctok: dict[str, str] = {}
 
     # ------------------------------------------------------------------ #
     # CSRFトークン
     # ------------------------------------------------------------------ #
 
-    def _get_ctok(self) -> str:
-        """EMWUIページからCSRFトークンを取得する（1セッション内でキャッシュ）。"""
-        if self._ctok:
-            return self._ctok
-        resp = _http_get(
-            f"{self._base}/EMWUI/autoaddepginfo.html", timeout=10
-        )
+    # トークンの発行元EMWUIページと、その中から目的の宛先用を拾う正規表現。
+    # ページは宛先ごとに別々のトークンを埋め込んでいるので、拾う場所を間違えると通らない
+    _CTOK_SOURCES = {
+        # 自動予約の編集フォームが持つ唯一のトークンがSetAutoAdd宛
+        "SetAutoAdd": ("autoaddepginfo.html", r'name="ctok"[^>]*value="([^"]+)"'),
+        # 検索ページは複数のトークンを持ち、SearchEvent宛は id="api" のもの
+        "SearchEvent": ("search.html", r'id="api"[^>]*value="([^"]+)"'),
+    }
+
+    def _get_ctok(self, script: str) -> str:
+        """
+        指定APIへPOSTするためのCSRFトークンを取得する（1セッション内でキャッシュ）。
+
+        EDCBのCSRFトークンは宛先スクリプト名を材料に生成されるため、宛先ごとに別物。
+        違う宛先のトークンを送るとEDCB側がLuaのassertで落ち、
+        HTTPレスポンス自体が壊れて BadStatusLine になる。
+        """
+        cached = self._ctok.get(script)
+        if cached:
+            return cached
+        page, pattern = self._CTOK_SOURCES[script]
+        resp = _http_get(f"{self._base}/EMWUI/{page}", timeout=10)
         resp.raise_for_status()
-        m = re.search(r'name="ctok"\s+value="([^"]+)"', resp.text)
+        m = re.search(pattern, resp.text)
         if not m:
-            raise RuntimeError("EDCBのCSRFトークンを取得できませんでした")
-        self._ctok = m.group(1)
-        return self._ctok
+            raise RuntimeError(
+                f"EDCBのCSRFトークン（{script}用）を{page}から取得できませんでした"
+            )
+        self._ctok[script] = m.group(1)
+        return self._ctok[script]
 
     # ------------------------------------------------------------------ #
     # サービス一覧
@@ -610,7 +633,7 @@ class EDCBClient:
         data = _build_auto_add_data(
             keyword, {s["key"] for s in services}, rec_setting, search_setting
         )
-        data.append(("ctok", self._get_ctok()))
+        data.append(("ctok", self._get_ctok("SearchEvent")))
         resp = _http_post(
             f"{self._base}/api/SearchEvent?count={sample_count}&basic=1",
             data=data,
@@ -673,7 +696,7 @@ class EDCBClient:
         self, entry_id: int, data: list[tuple[str, str]], operation: str
     ) -> None:
         """自動予約を追加または更新する。"""
-        data.append(("ctok", self._get_ctok()))
+        data.append(("ctok", self._get_ctok("SetAutoAdd")))
         resp = _http_post(
             f"{self._base}/api/SetAutoAdd?id={entry_id}",
             data=data,
