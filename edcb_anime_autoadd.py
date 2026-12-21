@@ -945,7 +945,7 @@ def _strip_long_description(keyword: str) -> str:
     if len(keyword[first_space + 1 :]) < _LONG_SUFFIX_THRESHOLD:
         return keyword
     candidate = keyword[:first_space].strip()
-    return candidate if len(candidate) >= _MIN_KEYWORD_LENGTH else keyword
+    return _trim_trailing_punctuation(candidate) if len(candidate) >= _MIN_KEYWORD_LENGTH else keyword
 
 
 def _mark_brackets(keyword: str) -> str:
@@ -1000,6 +1000,12 @@ def _drop_short_blocks(keyword: str) -> str:
     return _SEP_MARK.join(kept) if kept else keyword
 
 
+def _trim_trailing_punctuation(keyword: str) -> str:
+    """短縮によって末尾に残った句読点を除く。"""
+    trimmed = keyword.rstrip("、。 ")
+    return trimmed if len(trimmed) >= _MIN_KEYWORD_LENGTH else keyword
+
+
 def _shorten(keyword: str, max_length: int) -> str:
     """
     長すぎるキーワードを上限以内に切り詰める。0なら切り詰めない。
@@ -1022,7 +1028,7 @@ def _shorten(keyword: str, max_length: int) -> str:
     if len(shortened) > max_length:
         # 先頭の語だけで上限を超える場合。残しても番組名に載らないので強制的に切る
         shortened = shortened[:max_length].strip()
-    return shortened if len(shortened) >= _MIN_KEYWORD_LENGTH else keyword
+    return _trim_trailing_punctuation(shortened) if len(shortened) >= _MIN_KEYWORD_LENGTH else keyword
 
 
 def _finalize_keyword(keyword: str) -> str:

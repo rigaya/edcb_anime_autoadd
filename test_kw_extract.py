@@ -162,6 +162,12 @@ class ExtractKeywordTest(unittest.TestCase):
         self.assertEqual(extract_keyword("おデブ悪女に転生したら、なぜかラスボス王子様に執着されています"),
                          "おデブ悪女に転生したら")
 
+    def test_短縮したときだけ末尾の句読点を除く(self) -> None:
+        self.assertEqual(extract_keyword("冒険者ライセンスを剥奪されたおっさんだけど、 愛娘ができたのでのんびり人生を謳歌する"),
+                         "冒険者ライセンスを剥奪されたおっさんだけど")
+        self.assertEqual(extract_keyword("あいうえお、 かきくけこ", {"max_length": 8}), "あいうえお")
+        self.assertEqual(extract_keyword("一式さんは恋を知りたい。"), "一式さんは恋を知りたい。")
+
     def test_長すぎるキーワードを語の区切りで切り詰める(self) -> None:
         title = (
             "信じていた仲間達にダンジョン奥地で殺されかけたがギフト『無限ガチャ』で"
