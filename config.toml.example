@@ -30,6 +30,7 @@ networks = ["terrestrial", "bs", "cs"]
 # subtitle = false         # サブタイトル（～…～ / ＜再編集版＞ / ：以降 / 末尾の括弧 / 〇〇編）
 # english_subtitle = false # 末尾の英語サブタイトル（The Final Season など）
 # long_description = false # 末尾の長い説明文（ラノベ風の長いタイトル）
+# latin_accents = false    # アクセント付きラテン文字を空白へ置換
 # symbols = false          # 装飾記号を空白へ置換（☆ ♪ & … // !! ?? -…- など）
 # brackets = false         # 括弧を空白へ置換（「」『』【】() など）
 # short_blocks = false     # 短すぎる断片の除去（括弧を空白にした結果2文字以下になるもの）

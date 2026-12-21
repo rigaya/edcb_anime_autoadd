@@ -822,6 +822,7 @@ KEYWORD_RULE_DESCRIPTIONS: dict[str, str] = {
     "subtitle": "サブタイトル（～…～ / ＜再編集版＞ / ：以降 / 末尾の括弧 / 〇〇編）",
     "english_subtitle": "末尾の英語サブタイトル（The Final Season など）",
     "long_description": "末尾の長い説明文（ラノベ風の長いタイトル）",
+    "latin_accents": "アクセント付きラテン文字を空白へ置換",
     "symbols": "装飾記号を空白へ置換（☆ ♪ & … // !! ?? -…- など）",
     "brackets": "括弧を空白へ置換（「」『』【】() など）",
     "short_blocks": "短すぎる断片の除去（括弧を空白にした結果2文字以下になるもの）",
@@ -834,6 +835,7 @@ DEFAULT_KEYWORD_RULES: dict[str, bool | int] = {
     "subtitle": True,
     "english_subtitle": True,
     "long_description": True,
+    "latin_accents": True,
     "symbols": True,
     "brackets": True,
     "short_blocks": True,
@@ -859,6 +861,7 @@ def extract_keyword(title: str, rules: dict | None = None) -> str:
       4. 中身が短い括弧以降の除去
       5. 短いブロックの除去
       6. 長すぎるキーワードの切り詰め
+      7. アクセント付きラテン文字の境界化
 
     Args:
         rules: 有効にするルールグループ。省略時は DEFAULT_KEYWORD_RULES。
@@ -893,7 +896,24 @@ def extract_keyword(title: str, rules: dict | None = None) -> str:
         # short_blocks の後に置いて、本編側が短くても落とされないようにする
         result = _INLINE_TILDE.sub(f"{_SEP_MARK}\\1{_SEP_MARK}", result)
     max_length = rules.get("max_length", _MAX_KEYWORD_LENGTH)
-    return _shorten(_finalize_keyword(result), int(max_length or 0))
+    result = _shorten(_finalize_keyword(result), int(max_length or 0))
+    if rules.get("latin_accents", True):
+        result = _split_latin_accents(result)
+    return result
+
+
+def _split_latin_accents(keyword: str) -> str:
+    """番組表で表記が揺れるアクセント付きラテン文字を区切りにする。"""
+    # 切り詰め後に分割し、新しい空白の位置で後半が捨てられるのを防ぐ。
+    decomposed = unicodedata.normalize("NFD", keyword)
+    split = re.sub(r"[A-Za-z][\u0300-\u036f]+", " ", decomposed)
+    if split == decomposed:
+        return keyword
+    words = unicodedata.normalize("NFC", split).split()
+    # AND検索なので短い断片も残す。ただし短い語しか残らない場合は分割を見送る。
+    if not any(len(word) >= _MIN_KEYWORD_LENGTH for word in words):
+        return keyword
+    return " ".join(words)
 
 
 def _enabled_patterns(groups: dict[str, list[str]], rules: dict) -> list[str]:

@@ -152,6 +152,23 @@ class ExtractKeywordTest(unittest.TestCase):
             "異世界転生何になりたいですか 勇者の肋骨で",
         )
 
+    def test_アクセント付きラテン文字を区切りにする(self) -> None:
+        title = "MURCIÉLAGO-ムルシエラゴ-"
+        self.assertEqual(extract_keyword(title), "MURCI LAGO ムルシエラゴ")
+        self.assertEqual(
+            extract_keyword(title, {"latin_accents": False}), "MURCIÉLAGO ムルシエラゴ"
+        )
+        self.assertEqual(extract_keyword("Cafe\u0301 ガール"), "Caf ガール")
+        self.assertEqual(extract_keyword("あいうガール Ελληνικά"), "あいうガール Ελληνικά")
+
+    def test_アクセントで分けた短い語も検索条件に残す(self) -> None:
+        self.assertEqual(extract_keyword("AéBCöDEF"), "A BC DEF")
+        self.assertEqual(extract_keyword("ABÉCD"), "ABÉCD")
+        self.assertEqual(extract_keyword("ÉÀÜ"), "ÉÀÜ")
+
+    def test_アクセントで区切る前に文字数を制限する(self) -> None:
+        self.assertEqual(extract_keyword("MURCIÉLAGO", {"max_length": 9}), "MURCI LAG")
+
     def test_連続スラッシュだけを区切りにする(self) -> None:
         self.assertEqual(extract_keyword("A/B／／C/D"), "A/B C/D")
         self.assertEqual(extract_keyword("A//B", {"symbols": False}), "A//B")
