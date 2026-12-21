@@ -808,6 +808,8 @@ _LONG_SUFFIX_THRESHOLD = 20
 # 番組名に載りきらない長さのキーワードはどのみちヒットしない。
 # EPGの番組名には話数やサブタイトル、【新】などの記号も同居することを見込んだ値
 _MAX_KEYWORD_LENGTH = 30
+# 句読点の前が短いと他作品も拾いやすいため、長文の短縮には下限を設ける
+_MIN_CLAUSE_LENGTH = 10
 
 # これ未満のキーワード（およびブロック）は情報量が乏しく、別作品を巻き込む
 _MIN_KEYWORD_LENGTH = 3
@@ -1002,10 +1004,15 @@ def _shorten(keyword: str, max_length: int) -> str:
     """
     長すぎるキーワードを上限以内に切り詰める。0なら切り詰めない。
 
-    まず語の区切りで切り、区切りが無くて収まらない場合は語の途中でも切る。
+    句読点、空白の順に区切りを探し、区切りが無くて収まらない場合は語の途中でも切る。
     """
     if max_length <= 0 or len(keyword) <= max_length:
         return keyword
+    for match in re.finditer("[、。]", keyword[:max_length + 1]):
+        prefix = keyword[:match.start()].rstrip("、。 ")
+        if len(prefix) >= _MIN_CLAUSE_LENGTH:
+            return prefix
+
     tokens = keyword.split(" ")
     shortened = tokens[0]
     for token in tokens[1:]:

@@ -152,6 +152,16 @@ class ExtractKeywordTest(unittest.TestCase):
             "異世界転生何になりたいですか 勇者の肋骨で",
         )
 
+    def test_長文を句読点で短縮する(self) -> None:
+        for mark in "、。":
+            title = "あ" * 10 + mark + "い" * 20
+            self.assertEqual(extract_keyword(title), "あ" * 10)
+            self.assertEqual(extract_keyword(title, NO_LIMIT), title)
+            self.assertEqual(extract_keyword(title[:30]), title[:30])
+            self.assertEqual(extract_keyword(title[1:] + "い"), title[1:])
+        self.assertEqual(extract_keyword("おデブ悪女に転生したら、なぜかラスボス王子様に執着されています"),
+                         "おデブ悪女に転生したら")
+
     def test_長すぎるキーワードを語の区切りで切り詰める(self) -> None:
         title = (
             "信じていた仲間達にダンジョン奥地で殺されかけたがギフト『無限ガチャ』で"
