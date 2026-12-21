@@ -82,7 +82,7 @@ class ExtractKeywordTest(unittest.TestCase):
     def test_第なしの算用数字の期を除去する(self) -> None:
         self.assertEqual(
             extract_keyword("ラブライブ！スーパースター!! 3期"),
-            "ラブライブ!スーパースター!!",
+            "ラブライブ!スーパースター",
         )
         self.assertEqual(
             extract_keyword("まぁるい彼女と残念な彼氏 2期"), "まぁるい彼女と残念な彼氏"
@@ -155,6 +155,12 @@ class ExtractKeywordTest(unittest.TestCase):
     def test_連続スラッシュだけを区切りにする(self) -> None:
         self.assertEqual(extract_keyword("A/B／／C/D"), "A/B C/D")
         self.assertEqual(extract_keyword("A//B", {"symbols": False}), "A//B")
+
+    def test_連続する装飾記号だけを区切りにする(self) -> None:
+        self.assertEqual(extract_keyword("BanG Dream! MyGO!!!!! // Ave Mujica"),
+                         "BanG Dream! MyGO Ave Mujica")
+        self.assertEqual(extract_keyword("甲乙／／丙丁！？戊己？？庚辛?"), "甲乙 丙丁 戊己 庚辛?")
+        self.assertEqual(extract_keyword("abc!! // def??", {"symbols": False}), "abc!! // def??")
 
     def test_長文を句読点で短縮する(self) -> None:
         for mark in "、。":
