@@ -778,7 +778,7 @@ _JAPANESE_SUFFIX_PATTERNS: dict[str, list[str]] = {
 
 _HAS_JAPANESE = re.compile(r"[ぁ-んァ-ン一-鿿]")
 # NFKCで「…」は「...」へ、「＆」は「&」へ潰れる。どちらも語の区切りとして扱う
-_DECORATION_SYMBOL = re.compile(r"[★☆♪♡◆◇▶▷■□&]|\.{2,}")
+_DECORATION_SYMBOL = re.compile(r"[★☆♪♡◆◇▶▷■□&]|\.{2,}|/{2,}")
 _DECORATIVE_BRACKET_OPEN = re.compile(r"[【『「〈《]")
 _DECORATIVE_BRACKET_CLOSE = re.compile(r"[】』」〉》]")
 # "-サブタイトル-" 形式。中身は語の区切りとして残す（るろうに剣心 -明治剣客浪漫譚-）
@@ -822,7 +822,7 @@ KEYWORD_RULE_DESCRIPTIONS: dict[str, str] = {
     "subtitle": "サブタイトル（～…～ / ＜再編集版＞ / ：以降 / 末尾の括弧 / 〇〇編）",
     "english_subtitle": "末尾の英語サブタイトル（The Final Season など）",
     "long_description": "末尾の長い説明文（ラノベ風の長いタイトル）",
-    "symbols": "装飾記号を空白へ置換（☆ ♪ & … -…- など）",
+    "symbols": "装飾記号を空白へ置換（☆ ♪ & … // -…- など）",
     "brackets": "括弧を空白へ置換（「」『』【】() など）",
     "short_blocks": "短すぎる断片の除去（括弧を空白にした結果2文字以下になるもの）",
     "max_length": "キーワードの上限文字数（0で無制限）",

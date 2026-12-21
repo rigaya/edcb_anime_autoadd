@@ -152,6 +152,10 @@ class ExtractKeywordTest(unittest.TestCase):
             "異世界転生何になりたいですか 勇者の肋骨で",
         )
 
+    def test_連続スラッシュだけを区切りにする(self) -> None:
+        self.assertEqual(extract_keyword("A/B／／C/D"), "A/B C/D")
+        self.assertEqual(extract_keyword("A//B", {"symbols": False}), "A//B")
+
     def test_長文を句読点で短縮する(self) -> None:
         for mark in "、。":
             title = "あ" * 10 + mark + "い" * 20
